@@ -1,0 +1,237 @@
+// CreatorPesa backend data model: identity & channel verification,
+// non-custodial payment orchestration, and sponsorship escrow. The backend
+// never custodies creator funds — Channel records store public Stellar
+// addresses only.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ── Identity ────────────────────────────────────────────────────────────
+
+model User {
+  id        String   @id @default(uuid())
+  googleId  String   @unique
+  email     String   @unique
+  name      String?
+  avatarUrl String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  channels      Channel[]
+  refreshTokens RefreshToken[]
+  auditLogs     AuditLog[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// A YouTube channel, verified as owned by a User, mapped to the creator's
+// public Stellar address. This mapping is also submitted on-chain to the
+// Creator Registry contract so it remains independently verifiable.
+model Channel {
+  id               String            @id @default(uuid())
+  userId           String
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  youtubeChannelId String            @unique
+  handle           String?           @unique
+  title            String
+  thumbnailUrl     String?
+  stellarAddress   String?
+  verifiedAt       DateTime?
+  registryTxHash   String?
+  // Tracks the async Creator Registry write queued when a wallet is linked
+  // — the on-chain call runs in the worker process, not the request path.
+  registryStatus   ChainWriteStatus?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  splits           Split[]
+  tips             Tip[]
+  sponsorshipDeals SponsorshipDeal[]
+  paymentEvents    PaymentEvent[]
+
+  @@index([userId])
+  @@map("channels")
+}
+
+// Revenue-split configuration for a channel's incoming payments, mirrored
+// on-chain in the Payment Splitter contract. Basis points across all rows
+// for a given channel + effective period must sum to 10000.
+model Split {
+  id                  String    @id @default(uuid())
+  channelId           String
+  channel             Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  collaboratorAddress String
+  basisPoints         Int
+  effectiveFrom       DateTime  @default(now())
+  supersededAt        DateTime?
+  createdAt           DateTime  @default(now())
+
+  @@index([channelId])
+  @@map("splits")
+}
+
+// Status of an async on-chain write queued via BullMQ (Creator Registry
+// registration, escrow delivery attestation) — distinct from the business
+// status of the record it's attached to.
+enum ChainWriteStatus {
+  PENDING
+  CONFIRMED
+  FAILED
+}
+
+// ── Payments ────────────────────────────────────────────────────────────
+
+enum PaymentEventType {
+  TIP_DEPOSIT
+  WITHDRAWAL
+  SPONSORSHIP_PAYOUT
+}
+
+enum PaymentEventDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum PaymentEventStatus {
+  PENDING
+  ANCHOR_PROCESSING
+  ANCHOR_COMPLETE
+  ONCHAIN_SETTLED
+  // On-chain payment arrived on the matching memo but for less than the
+  // amount the anchor session was opened for — never silently treated as
+  // settled. See handleIncomingPayment in the chain indexer.
+  AMOUNT_MISMATCH
+  FAILED
+  EXPIRED
+}
+
+// Every fiat leg (anchor interaction) and its matching on-chain leg,
+// reconciled via unique memo tag.
+model PaymentEvent {
+  id                  String                @id @default(uuid())
+  type                PaymentEventType
+  direction           PaymentEventDirection
+  status              PaymentEventStatus    @default(PENDING)
+  channelId           String
+  channel             Channel               @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  anchorDomain        String
+  anchorTransactionId String?               @unique
+  memo                String                @unique
+  amount              Decimal               @db.Decimal(20, 7)
+  assetCode           String                @default("USDC")
+  stellarTxHash       String?
+  rawAnchorPayload    Json?
+  errorReason         String?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  tip Tip?
+
+  @@index([channelId])
+  @@index([status])
+  @@map("payment_events")
+}
+
+model Tip {
+  id             String       @id @default(uuid())
+  channelId      String
+  channel        Channel      @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  paymentEventId String       @unique
+  paymentEvent   PaymentEvent @relation(fields: [paymentEventId], references: [id], onDelete: Cascade)
+  fanDisplayName String?
+  message        String?
+  amount         Decimal      @db.Decimal(20, 7)
+  assetCode      String       @default("USDC")
+  createdAt      DateTime     @default(now())
+
+  @@index([channelId])
+  @@map("tips")
+}
+
+// ── Sponsorship escrow ─────────────────────────────────────────────────
+
+enum DealStatus {
+  NEGOTIATING
+  FUNDED
+  DELIVERY_ATTESTED
+  DISPUTE_WINDOW
+  RELEASED
+  DISPUTED
+  RESOLVED
+  REFUNDED
+}
+
+model SponsorshipDeal {
+  id                  String            @id @default(uuid())
+  channelId           String
+  channel             Channel           @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  brandName           String
+  brandEmail          String
+  amount              Decimal           @db.Decimal(20, 7)
+  assetCode           String            @default("USDC")
+  deliverableSpec     String
+  deliverableHash     String?
+  status              DealStatus        @default(NEGOTIATING)
+  escrowContractId    String?
+  disputeWindowHours  Int               @default(72)
+  // Tracks the async delivery-attestation write queued once a deliverable
+  // is detected — the on-chain call runs in the worker process.
+  attestationStatus   ChainWriteStatus?
+  fundedAt            DateTime?
+  deliveryAttestedAt  DateTime?
+  disputeWindowEndsAt DateTime?
+  releasedAt          DateTime?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  @@index([channelId])
+  @@index([status])
+  @@map("sponsorship_deals")
+}
+
+// ── Audit ───────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  actorUserId String?
+  actor       User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+  action      String
+  entityType  String
+  entityId    String
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
+
+// ── Chain indexer cursor ──────────────────────────────────────────────
+
+// Tracks the indexer's last-processed Horizon cursor so the worker can
+// resume a stream without reprocessing or dropping events on restart.
+model IndexerCursor {
+  id        String   @id @default("horizon-payments")
+  cursor    String
+  updatedAt DateTime @updatedAt
+
+  @@map("indexer_cursor")
+}
