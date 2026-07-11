@@ -130,21 +130,21 @@ src/
 
 ## Tech stack
 
-| Layer            | Technology                                     | Why                                                                             |
-| ---------------- | ----------------------------------------------- | -------------------------------------------------------------------------------- |
-| Language         | TypeScript (strict)                              | Contracts across modules that touch money are worth the rigor                    |
-| API framework    | Express                                          | REST routing, middleware                                                         |
-| Database         | PostgreSQL + Prisma                              | Typed schema, migrations, relational integrity on payment state                  |
-| Cache / pub-sub  | Redis (ioredis)                                  | SEP-10 token cache, anchor TOML cache, realtime fan-out, rate-limit store         |
-| Job queue        | BullMQ (Redis-backed)                            | Moves Soroban RPC writes (registry, attestation) off the HTTP request path       |
-| Identity         | Google OAuth 2.0, YouTube Data API               | Login + channel ownership verification                                           |
-| Payments         | `@stellar/stellar-sdk` (SEP-10/24/31)            | Anchor auth, interactive deposit/withdraw, direct payments                       |
-| Chain indexing   | Stellar Horizon SSE, Soroban RPC events          | Payment reconciliation, escrow lifecycle tracking                                |
-| Realtime         | `ws` + Redis pub/sub                             | Dashboard updates, OBS tip-alert overlay                                          |
-| Key management   | AWS KMS (`@aws-sdk/client-kms`), optional        | Envelope-encrypts the operational verifier secret outside local dev              |
-| API docs         | `@asteasolutions/zod-to-openapi`, Swagger UI     | OpenAPI 3.0 spec generated from the same Zod schemas that validate requests      |
-| Validation       | Zod                                              | Env config and request body validation                                           |
-| Testing          | Jest, Supertest, ts-jest                          | Unit + integration tests against a real Postgres/Redis stack                     |
+| Layer           | Technology                                   | Why                                                                         |
+| --------------- | -------------------------------------------- | --------------------------------------------------------------------------- |
+| Language        | TypeScript (strict)                          | Contracts across modules that touch money are worth the rigor               |
+| API framework   | Express                                      | REST routing, middleware                                                    |
+| Database        | PostgreSQL + Prisma                          | Typed schema, migrations, relational integrity on payment state             |
+| Cache / pub-sub | Redis (ioredis)                              | SEP-10 token cache, anchor TOML cache, realtime fan-out, rate-limit store   |
+| Job queue       | BullMQ (Redis-backed)                        | Moves Soroban RPC writes (registry, attestation) off the HTTP request path  |
+| Identity        | Google OAuth 2.0, YouTube Data API           | Login + channel ownership verification                                      |
+| Payments        | `@stellar/stellar-sdk` (SEP-10/24/31)        | Anchor auth, interactive deposit/withdraw, direct payments                  |
+| Chain indexing  | Stellar Horizon SSE, Soroban RPC events      | Payment reconciliation, escrow lifecycle tracking                           |
+| Realtime        | `ws` + Redis pub/sub                         | Dashboard updates, OBS tip-alert overlay                                    |
+| Key management  | AWS KMS (`@aws-sdk/client-kms`), optional    | Envelope-encrypts the operational verifier secret outside local dev         |
+| API docs        | `@asteasolutions/zod-to-openapi`, Swagger UI | OpenAPI 3.0 spec generated from the same Zod schemas that validate requests |
+| Validation      | Zod                                          | Env config and request body validation                                      |
+| Testing         | Jest, Supertest, ts-jest                     | Unit + integration tests against a real Postgres/Redis stack                |
 
 ## API reference
 
