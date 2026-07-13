@@ -8,6 +8,7 @@ const TABLES = [
   'audit_logs',
   'tips',
   'payment_events',
+  'unmatched_payments',
   'sponsorship_deals',
   'splits',
   'channels',

@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { Prisma, type UnmatchedPaymentReason } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { logger } from '@/lib/logger';
 import { redisPublisher } from '@/lib/redis';
@@ -13,6 +13,29 @@ export interface IncomingPayment {
   amount: string;
   transactionHash: string;
   memo?: string;
+}
+
+// Persists a payment to a known creator wallet that couldn't be reconciled,
+// instead of leaving it recoverable only from a log line. These are rare
+// relative to the full Horizon payments stream — this only ever runs once
+// `channelId` has already resolved, i.e. for our own creators' wallets.
+async function recordUnmatchedPayment(
+  channelId: string,
+  payment: IncomingPayment,
+  reason: UnmatchedPaymentReason,
+): Promise<void> {
+  await prisma.unmatchedPayment.create({
+    data: {
+      channelId,
+      stellarAddress: payment.to,
+      fromAddress: payment.from,
+      amount: new Prisma.Decimal(payment.amount),
+      assetCode: payment.assetCode,
+      memo: payment.memo,
+      transactionHash: payment.transactionHash,
+      reason,
+    },
+  });
 }
 
 // Reconciles a confirmed on-chain payment against the PaymentEvent created
@@ -30,12 +53,14 @@ export async function handleIncomingPayment(payment: IncomingPayment): Promise<v
       { payment },
       'incoming payment to known creator wallet has no memo — cannot reconcile',
     );
+    await recordUnmatchedPayment(channelId, payment, 'NO_MEMO');
     return;
   }
 
   const paymentEvent = await prisma.paymentEvent.findUnique({ where: { memo: payment.memo } });
   if (!paymentEvent) {
     logger.warn({ memo: payment.memo }, 'no matching payment event for incoming payment memo');
+    await recordUnmatchedPayment(channelId, payment, 'NO_MATCHING_PAYMENT_EVENT');
     return;
   }
 

@@ -113,9 +113,37 @@ describe('handleIncomingPayment', () => {
         memo: fakeMemo(),
       }),
     ).resolves.toBeUndefined();
+
+    expect(await prisma.unmatchedPayment.count()).toBe(0);
   });
 
-  it('is a no-op when no PaymentEvent matches the memo', async () => {
+  it('records an UnmatchedPayment instead of only logging when no PaymentEvent matches the memo', async () => {
+    const user = await createUser();
+    const channel = await createChannel(user.id, { stellarAddress: fakeStellarAddress() });
+    mockedLookup.mockReturnValue(channel.id);
+    const memo = fakeMemo();
+
+    await expect(
+      handleIncomingPayment({
+        to: channel.stellarAddress!,
+        from: 'GSOMEFAN',
+        assetCode: 'USDC',
+        amount: '5',
+        transactionHash: 'txhash5',
+        memo, // no PaymentEvent created for this memo
+      }),
+    ).resolves.toBeUndefined();
+
+    const unmatched = await prisma.unmatchedPayment.findFirstOrThrow({
+      where: { channelId: channel.id },
+    });
+    expect(unmatched.reason).toBe('NO_MATCHING_PAYMENT_EVENT');
+    expect(unmatched.memo).toBe(memo);
+    expect(unmatched.transactionHash).toBe('txhash5');
+    expect(unmatched.amount.toString()).toBe('5');
+  });
+
+  it('records an UnmatchedPayment when a payment to a known wallet has no memo', async () => {
     const user = await createUser();
     const channel = await createChannel(user.id, { stellarAddress: fakeStellarAddress() });
     mockedLookup.mockReturnValue(channel.id);
@@ -126,10 +154,16 @@ describe('handleIncomingPayment', () => {
         from: 'GSOMEFAN',
         assetCode: 'USDC',
         amount: '5',
-        transactionHash: 'txhash5',
-        memo: fakeMemo(), // no PaymentEvent created for this memo
+        transactionHash: 'txhash6',
       }),
     ).resolves.toBeUndefined();
+
+    const unmatched = await prisma.unmatchedPayment.findFirstOrThrow({
+      where: { channelId: channel.id },
+    });
+    expect(unmatched.reason).toBe('NO_MEMO');
+    expect(unmatched.memo).toBeNull();
+    expect(unmatched.transactionHash).toBe('txhash6');
   });
 
   it('does not re-process an already-settled PaymentEvent', async () => {
