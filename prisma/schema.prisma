@@ -63,10 +63,11 @@ model Channel {
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
 
-  splits           Split[]
-  tips             Tip[]
-  sponsorshipDeals SponsorshipDeal[]
-  paymentEvents    PaymentEvent[]
+  splits            Split[]
+  tips              Tip[]
+  sponsorshipDeals  SponsorshipDeal[]
+  paymentEvents     PaymentEvent[]
+  unmatchedPayments UnmatchedPayment[]
 
   @@index([userId])
   @@map("channels")
@@ -172,6 +173,35 @@ model Tip {
 
   @@index([channelId])
   @@map("tips")
+}
+
+// A payment to a known creator wallet that the indexer couldn't reconcile
+// against a PaymentEvent — no memo, or a memo with no matching event. These
+// used to only ever surface as a log line and were otherwise unrecoverable;
+// persisting them gives operators something to query and manually
+// reconcile funds against. See handleIncomingPayment in the chain indexer.
+enum UnmatchedPaymentReason {
+  NO_MEMO
+  NO_MATCHING_PAYMENT_EVENT
+}
+
+model UnmatchedPayment {
+  id              String                 @id @default(uuid())
+  channelId       String
+  channel         Channel                @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  stellarAddress  String
+  fromAddress     String
+  amount          Decimal                @db.Decimal(20, 7)
+  assetCode       String?
+  memo            String?
+  transactionHash String
+  reason          UnmatchedPaymentReason
+  resolvedAt      DateTime?
+  createdAt       DateTime               @default(now())
+
+  @@index([channelId])
+  @@index([resolvedAt])
+  @@map("unmatched_payments")
 }
 
 // ── Sponsorship escrow ─────────────────────────────────────────────────
