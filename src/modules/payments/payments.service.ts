@@ -13,7 +13,13 @@ function generateMemo(): string {
 }
 
 export async function initiateTip(input: InitiateTipInput, idempotencyKey?: string) {
-  return withIdempotency('tips', idempotencyKey, async () => {
+  // The Idempotency-Key header is caller-supplied and this endpoint is
+  // public (no session to key off), so the cache key folds in the
+  // recipient channel — otherwise two fans who happen to reuse the same
+  // header value (e.g. a naive frontend hardcoding one) would collide and
+  // one would silently get back the other's anchor deposit session.
+  const scopedKey = idempotencyKey ? `${input.channelId}:${idempotencyKey}` : undefined;
+  return withIdempotency('tips', scopedKey, async () => {
     const channel = await prisma.channel.findUnique({ where: { id: input.channelId } });
     if (!channel) throw new NotFoundError('Channel not found');
     if (!channel.stellarAddress) {
@@ -84,7 +90,13 @@ export async function initiateWithdrawal(
   input: InitiateWithdrawalInput,
   idempotencyKey?: string,
 ) {
-  return withIdempotency('withdrawals', idempotencyKey, async () => {
+  // Folds userId into the cache key for the same reason as initiateTip's
+  // scopedKey — without it, two different authenticated users reusing the
+  // same Idempotency-Key header would collide, and one would get back a
+  // cached withdrawal (paymentEvent, interactiveUrl) that belongs to the
+  // other user's channel.
+  const scopedKey = idempotencyKey ? `${userId}:${idempotencyKey}` : undefined;
+  return withIdempotency('withdrawals', scopedKey, async () => {
     const channel = await prisma.channel.findUnique({ where: { id: input.channelId } });
     if (!channel) throw new NotFoundError('Channel not found');
     if (channel.userId !== userId) throw new ForbiddenError('You do not own this channel');

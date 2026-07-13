@@ -113,6 +113,30 @@ describe('payments.service', () => {
       const tips = await prisma.tip.findMany({ where: { channelId: channel.id } });
       expect(tips).toHaveLength(1);
     });
+
+    it('does not collide when two different channels reuse the same Idempotency-Key', async () => {
+      const userA = await createUser();
+      const channelA = await createVerifiedChannelWithWallet(userA.id);
+      const userB = await createUser();
+      const channelB = await createVerifiedChannelWithWallet(userB.id);
+      mockedDeposit
+        .mockResolvedValueOnce({ id: 'anchor-tx-a', url: 'https://anchor/interactive/a' })
+        .mockResolvedValueOnce({ id: 'anchor-tx-b', url: 'https://anchor/interactive/b' });
+
+      const sharedKey = randomUUID();
+      const resultA = await initiateTip(
+        { ...baseTipInput, channelId: channelA.id, amount: '5.00' },
+        sharedKey,
+      );
+      const resultB = await initiateTip(
+        { ...baseTipInput, channelId: channelB.id, amount: '5.00' },
+        sharedKey,
+      );
+
+      expect(mockedDeposit).toHaveBeenCalledTimes(2);
+      expect(resultB.paymentEvent.id).not.toBe(resultA.paymentEvent.id);
+      expect(resultB.paymentEvent.channelId).toBe(channelB.id);
+    });
   });
 
   describe('initiateWithdrawal', () => {
@@ -144,6 +168,32 @@ describe('payments.service', () => {
       expect(result.paymentEvent.direction).toBe('OUTBOUND');
       expect(result.paymentEvent.type).toBe('WITHDRAWAL');
       expect(result.paymentEvent.status).toBe('ANCHOR_PROCESSING');
+    });
+
+    it('does not leak a cached result across users who reuse the same Idempotency-Key', async () => {
+      const userA = await createUser();
+      const channelA = await createVerifiedChannelWithWallet(userA.id);
+      const userB = await createUser();
+      const channelB = await createVerifiedChannelWithWallet(userB.id);
+      mockedWithdrawal
+        .mockResolvedValueOnce({ id: 'anchor-wd-a', url: 'https://anchor/interactive/wd-a' })
+        .mockResolvedValueOnce({ id: 'anchor-wd-b', url: 'https://anchor/interactive/wd-b' });
+
+      const sharedKey = randomUUID();
+      const resultA = await initiateWithdrawal(
+        userA.id,
+        { ...baseTipInput, channelId: channelA.id, amount: '10.00' },
+        sharedKey,
+      );
+      const resultB = await initiateWithdrawal(
+        userB.id,
+        { ...baseTipInput, channelId: channelB.id, amount: '10.00' },
+        sharedKey,
+      );
+
+      expect(mockedWithdrawal).toHaveBeenCalledTimes(2);
+      expect(resultB.paymentEvent.id).not.toBe(resultA.paymentEvent.id);
+      expect(resultB.paymentEvent.channelId).toBe(channelB.id);
     });
   });
 });
