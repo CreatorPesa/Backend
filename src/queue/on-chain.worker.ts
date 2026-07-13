@@ -5,11 +5,17 @@ import { prisma } from '@/lib/prisma';
 import { logger } from '@/lib/logger';
 import { REALTIME_CHANNELS } from '@/realtime/pubsub';
 import { registerChannelOnChain } from '@/modules/auth/registry.service';
-import { attestDeliveryOnChain } from '@/modules/sponsorship/escrow.service';
+import {
+  attestDeliveryOnChain,
+  refundOnChain,
+  releaseFundsOnChain,
+} from '@/modules/sponsorship/escrow.service';
 import {
   ON_CHAIN_QUEUE_NAME,
   type AttestDeliveryJob,
+  type RefundEscrowJob,
   type RegisterChannelJob,
+  type ReleaseEscrowJob,
 } from '@/queue/on-chain-queue';
 
 async function processRegisterChannel(payload: RegisterChannelJob, log: Logger): Promise<void> {
@@ -72,6 +78,67 @@ async function processAttestDelivery(payload: AttestDeliveryJob, log: Logger): P
   );
 }
 
+// Release covers both an undisputed dispute window elapsing (RELEASED) and
+// an ops resolution ruling for the creator (RESOLVED) — resolvedDispute
+// picks which terminal status the confirmed write lands on.
+async function processReleaseEscrow(payload: ReleaseEscrowJob, log: Logger): Promise<void> {
+  const { dealId, escrowContractId, resolvedDispute, traceId } = payload;
+  const { txHash } = await releaseFundsOnChain({ escrowContractId, dealId });
+
+  const updated = await prisma.sponsorshipDeal.update({
+    where: { id: dealId },
+    data: {
+      status: resolvedDispute ? 'RESOLVED' : 'RELEASED',
+      releaseStatus: 'CONFIRMED',
+      releasedAt: new Date(),
+    },
+  });
+
+  await prisma.auditLog.create({
+    data: {
+      action: 'SPONSORSHIP_ESCROW_RELEASED',
+      entityType: 'SponsorshipDeal',
+      entityId: dealId,
+      metadata: { txHash, resolvedDispute, traceId },
+    },
+  });
+
+  log.info({ dealId, txHash, status: updated.status }, 'escrow release confirmed');
+
+  await redisPublisher.publish(
+    REALTIME_CHANNELS.channelUpdates(updated.channelId),
+    JSON.stringify({ type: 'escrow_released', dealId, txHash, status: updated.status }),
+  );
+}
+
+// Only reachable via an ops resolution ruling against the creator — see
+// resolveDispute in sponsorship.service.ts.
+async function processRefundEscrow(payload: RefundEscrowJob, log: Logger): Promise<void> {
+  const { dealId, escrowContractId, reason, traceId } = payload;
+  const { txHash } = await refundOnChain({ escrowContractId, dealId, reason });
+
+  const updated = await prisma.sponsorshipDeal.update({
+    where: { id: dealId },
+    data: { status: 'REFUNDED', releaseStatus: 'CONFIRMED', refundedAt: new Date() },
+  });
+
+  await prisma.auditLog.create({
+    data: {
+      action: 'SPONSORSHIP_ESCROW_REFUNDED',
+      entityType: 'SponsorshipDeal',
+      entityId: dealId,
+      metadata: { txHash, reason, traceId },
+    },
+  });
+
+  log.info({ dealId, txHash }, 'escrow refund confirmed');
+
+  await redisPublisher.publish(
+    REALTIME_CHANNELS.channelUpdates(updated.channelId),
+    JSON.stringify({ type: 'escrow_refunded', dealId, txHash }),
+  );
+}
+
 async function handleJob(job: Job): Promise<void> {
   const traceId = (job.data as { traceId?: string }).traceId;
   const log = logger.child({ traceId, jobId: job.id, jobName: job.name });
@@ -82,6 +149,14 @@ async function handleJob(job: Job): Promise<void> {
   }
   if (job.name === 'attest-delivery') {
     await processAttestDelivery(job.data as AttestDeliveryJob, log);
+    return;
+  }
+  if (job.name === 'release-escrow') {
+    await processReleaseEscrow(job.data as ReleaseEscrowJob, log);
+    return;
+  }
+  if (job.name === 'refund-escrow') {
+    await processRefundEscrow(job.data as RefundEscrowJob, log);
     return;
   }
   log.warn('unknown on-chain job type — skipping');
@@ -126,6 +201,12 @@ async function markJobPermanentlyFailed(job: Job): Promise<void> {
     await prisma.sponsorshipDeal.update({
       where: { id: dealId },
       data: { attestationStatus: 'FAILED' },
+    });
+  } else if (job.name === 'release-escrow' || job.name === 'refund-escrow') {
+    const { dealId } = job.data as ReleaseEscrowJob | RefundEscrowJob;
+    await prisma.sponsorshipDeal.update({
+      where: { id: dealId },
+      data: { releaseStatus: 'FAILED' },
     });
   }
 }
