@@ -54,6 +54,7 @@ export async function handleIncomingPayment(payment: IncomingPayment): Promise<v
       data: {
         status: 'AMOUNT_MISMATCH',
         stellarTxHash: payment.transactionHash,
+        receivedAmount,
         errorReason: `Expected ${expectedAmount.toString()} ${paymentEvent.assetCode}, received ${receivedAmount.toString()}`,
       },
     });
@@ -81,7 +82,7 @@ export async function handleIncomingPayment(payment: IncomingPayment): Promise<v
 
   const updated = await prisma.paymentEvent.update({
     where: { id: paymentEvent.id },
-    data: { status: 'ONCHAIN_SETTLED', stellarTxHash: payment.transactionHash },
+    data: { status: 'ONCHAIN_SETTLED', stellarTxHash: payment.transactionHash, receivedAmount },
   });
 
   logger.info(

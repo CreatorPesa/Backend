@@ -51,6 +51,7 @@ describe('handleIncomingPayment', () => {
     const updated = await prisma.paymentEvent.findUniqueOrThrow({ where: { id: event.id } });
     expect(updated.status).toBe('ONCHAIN_SETTLED');
     expect(updated.stellarTxHash).toBe('txhash1');
+    expect(updated.receivedAmount?.toString()).toBe('5');
   });
 
   it('settles on overpayment but does not throw', async () => {
@@ -71,6 +72,9 @@ describe('handleIncomingPayment', () => {
 
     const updated = await prisma.paymentEvent.findUniqueOrThrow({ where: { id: event.id } });
     expect(updated.status).toBe('ONCHAIN_SETTLED');
+    // The ledger keeps the real received figure, not the originally
+    // expected amount — otherwise the overpaid surplus is unaccounted for.
+    expect(updated.receivedAmount?.toString()).toBe('5.5');
   });
 
   it('flags AMOUNT_MISMATCH instead of settling on underpayment', async () => {
@@ -93,6 +97,7 @@ describe('handleIncomingPayment', () => {
     expect(updated.status).toBe('AMOUNT_MISMATCH');
     expect(updated.errorReason).toContain('Expected 5');
     expect(updated.stellarTxHash).toBe('txhash3'); // recorded for investigation
+    expect(updated.receivedAmount?.toString()).toBe('0.01');
   });
 
   it('is a no-op when the destination account is not a known creator wallet', async () => {

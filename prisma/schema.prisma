@@ -139,6 +139,13 @@ model PaymentEvent {
   amount              Decimal               @db.Decimal(20, 7)
   assetCode           String                @default("USDC")
   stellarTxHash       String?
+  // The amount actually observed on-chain for this event's memo, recorded
+  // whenever a matching payment arrives — independent of `amount` (the
+  // amount the anchor session was opened for). On an exact match the two
+  // are equal; on a mismatch (over- or under-payment) this is what
+  // preserves the real figure instead of only surfacing it in a log line.
+  // See handleIncomingPayment in the chain indexer.
+  receivedAmount      Decimal?              @db.Decimal(20, 7)
   rawAnchorPayload    Json?
   errorReason         String?
   createdAt           DateTime              @default(now())
