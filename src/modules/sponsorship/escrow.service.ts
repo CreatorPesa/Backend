@@ -107,3 +107,89 @@ export async function attestDeliveryOnChain(params: {
   logger.info({ dealId, txHash: sendResult.hash }, 'delivery attested on-chain');
   return { txHash: sendResult.hash };
 }
+
+// Releases escrowed funds to the creator — either because the dispute
+// window elapsed with no dispute filed, or because an ops resolution ruled
+// in the creator's favor. Signed by the same verifier key as attestation;
+// the contract itself is what should enforce that release is only callable
+// once a dispute window has actually elapsed or been resolved, not this
+// backend's say-so alone.
+// TODO: align entrypoint name/args with contracts/escrow.rs once written;
+// assumes `release_funds(deal_id: Bytes)`.
+export async function releaseFundsOnChain(params: {
+  escrowContractId: string;
+  dealId: string;
+}): Promise<{ txHash: string }> {
+  const { escrowContractId, dealId } = params;
+
+  const server = new rpc.Server(env.STELLAR_SOROBAN_RPC_URL);
+  const verifierKeypair = await getSigningKeyProvider().getVerifierKeypair();
+  const verifierAccount = await server.getAccount(verifierKeypair.publicKey());
+  const escrow = new Contract(escrowContractId);
+
+  const operation = escrow.call('release_funds', nativeToScVal(dealId, { type: 'string' }));
+
+  const preparedTx = await server.prepareTransaction(
+    new TransactionBuilder(verifierAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: NETWORK_PASSPHRASE,
+    })
+      .addOperation(operation)
+      .setTimeout(30)
+      .build(),
+  );
+  preparedTx.sign(verifierKeypair);
+
+  const sendResult = await server.sendTransaction(preparedTx);
+  if (sendResult.status === 'ERROR') {
+    logger.error({ sendResult, dealId }, 'escrow release failed');
+    throw new UpstreamServiceError('Failed to release escrow funds on-chain');
+  }
+
+  logger.info({ dealId, txHash: sendResult.hash }, 'escrow funds released on-chain');
+  return { txHash: sendResult.hash };
+}
+
+// Returns escrowed funds to the brand — only reachable via an ops
+// resolution that rules against the creator. See sponsorship.service.ts's
+// resolveDispute.
+// TODO: align entrypoint name/args with contracts/escrow.rs once written;
+// assumes `refund(deal_id: Bytes, reason: String)`.
+export async function refundOnChain(params: {
+  escrowContractId: string;
+  dealId: string;
+  reason: string;
+}): Promise<{ txHash: string }> {
+  const { escrowContractId, dealId, reason } = params;
+
+  const server = new rpc.Server(env.STELLAR_SOROBAN_RPC_URL);
+  const verifierKeypair = await getSigningKeyProvider().getVerifierKeypair();
+  const verifierAccount = await server.getAccount(verifierKeypair.publicKey());
+  const escrow = new Contract(escrowContractId);
+
+  const operation = escrow.call(
+    'refund',
+    nativeToScVal(dealId, { type: 'string' }),
+    nativeToScVal(reason, { type: 'string' }),
+  );
+
+  const preparedTx = await server.prepareTransaction(
+    new TransactionBuilder(verifierAccount, {
+      fee: BASE_FEE,
+      networkPassphrase: NETWORK_PASSPHRASE,
+    })
+      .addOperation(operation)
+      .setTimeout(30)
+      .build(),
+  );
+  preparedTx.sign(verifierKeypair);
+
+  const sendResult = await server.sendTransaction(preparedTx);
+  if (sendResult.status === 'ERROR') {
+    logger.error({ sendResult, dealId }, 'escrow refund failed');
+    throw new UpstreamServiceError('Failed to refund escrow on-chain');
+  }
+
+  logger.info({ dealId, txHash: sendResult.hash }, 'escrow refunded on-chain');
+  return { txHash: sendResult.hash };
+}
