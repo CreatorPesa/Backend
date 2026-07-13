@@ -1,7 +1,9 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { ForbiddenError, NotFoundError, ConflictError } from '@/lib/errors';
 import type { PaginationQuery } from '@/lib/pagination';
 import { findDeliverableVideo } from '@/modules/sponsorship/deliverable.service';
+import { verifyEscrowFunded } from '@/modules/sponsorship/escrow.service';
 import { enqueueAttestDelivery } from '@/queue/on-chain-queue';
 import type { CreateDealInput } from '@/modules/sponsorship/sponsorship.types';
 
@@ -62,6 +64,28 @@ export async function attachEscrowContract(
   const deal = await getDeal(userId, dealId);
   if (deal.status !== 'NEGOTIATING') {
     throw new ConflictError('Escrow can only be attached to a deal still under negotiation');
+  }
+
+  // Marking a deal FUNDED used to trust the caller-supplied contract id at
+  // face value, with nothing checking the contract actually held anything —
+  // any caller could flip a deal to FUNDED, and from there through delivery
+  // attestation, without money ever moving. Read the contract's own state
+  // instead of the client's word for it.
+  const state = await verifyEscrowFunded({ escrowContractId, dealId });
+  if (!state.funded) {
+    throw new ConflictError(
+      'Escrow contract is not funded yet — fund it on-chain before attaching it to this deal',
+    );
+  }
+  if (state.amount !== undefined && !new Prisma.Decimal(state.amount).equals(deal.amount)) {
+    throw new ConflictError(
+      `Escrow contract funded amount (${state.amount}) does not match the agreed deal amount (${deal.amount.toString()})`,
+    );
+  }
+  if (state.asset_code !== undefined && state.asset_code !== deal.assetCode) {
+    throw new ConflictError(
+      `Escrow contract funded asset (${state.asset_code}) does not match the deal's asset (${deal.assetCode})`,
+    );
   }
 
   const updated = await prisma.sponsorshipDeal.update({

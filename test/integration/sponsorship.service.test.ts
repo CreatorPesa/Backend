@@ -7,11 +7,15 @@ import { createChannel, createUser } from '../helpers/factories';
 jest.mock('@/modules/sponsorship/deliverable.service', () => ({
   findDeliverableVideo: jest.fn(),
 }));
+jest.mock('@/modules/sponsorship/escrow.service', () => ({
+  verifyEscrowFunded: jest.fn(),
+}));
 jest.mock('@/queue/on-chain-queue', () => ({
   enqueueAttestDelivery: jest.fn(),
 }));
 
 import { findDeliverableVideo } from '@/modules/sponsorship/deliverable.service';
+import { verifyEscrowFunded } from '@/modules/sponsorship/escrow.service';
 import { enqueueAttestDelivery } from '@/queue/on-chain-queue';
 import {
   attachEscrowContract,
@@ -20,6 +24,7 @@ import {
 } from '@/modules/sponsorship/sponsorship.service';
 
 const mockedFindDeliverable = findDeliverableVideo as jest.Mock;
+const mockedVerifyEscrowFunded = verifyEscrowFunded as jest.Mock;
 const mockedEnqueueAttest = enqueueAttestDelivery as jest.Mock;
 
 const dealInput = (channelId: string) => ({
@@ -37,6 +42,12 @@ describe('sponsorship.service', () => {
     await resetDatabase();
     mockedFindDeliverable.mockReset();
     mockedEnqueueAttest.mockReset();
+    mockedVerifyEscrowFunded.mockReset();
+    mockedVerifyEscrowFunded.mockResolvedValue({
+      funded: true,
+      amount: '500.00',
+      asset_code: 'USDC',
+    });
   });
 
   describe('createDeal', () => {
@@ -65,16 +76,64 @@ describe('sponsorship.service', () => {
   });
 
   describe('attachEscrowContract', () => {
-    it('moves a NEGOTIATING deal to FUNDED', async () => {
+    it('moves a NEGOTIATING deal to FUNDED when the contract is verified funded on-chain', async () => {
       const user = await createUser();
       const channel = await createChannel(user.id);
       const deal = await createDeal(user.id, dealInput(channel.id));
 
       const updated = await attachEscrowContract(user.id, deal.id, 'CONTRACT_ID_1');
 
+      expect(mockedVerifyEscrowFunded).toHaveBeenCalledWith({
+        escrowContractId: 'CONTRACT_ID_1',
+        dealId: deal.id,
+      });
       expect(updated.status).toBe('FUNDED');
       expect(updated.escrowContractId).toBe('CONTRACT_ID_1');
       expect(updated.fundedAt).not.toBeNull();
+    });
+
+    it('refuses to trust a client-supplied contract id that is not actually funded on-chain', async () => {
+      const user = await createUser();
+      const channel = await createChannel(user.id);
+      const deal = await createDeal(user.id, dealInput(channel.id));
+      mockedVerifyEscrowFunded.mockResolvedValue({ funded: false });
+
+      await expect(attachEscrowContract(user.id, deal.id, 'CONTRACT_ID_1')).rejects.toThrow(
+        ConflictError,
+      );
+
+      const unchanged = await prisma.sponsorshipDeal.findUniqueOrThrow({ where: { id: deal.id } });
+      expect(unchanged.status).toBe('NEGOTIATING');
+    });
+
+    it('refuses when the on-chain funded amount does not match the agreed deal amount', async () => {
+      const user = await createUser();
+      const channel = await createChannel(user.id);
+      const deal = await createDeal(user.id, dealInput(channel.id)); // agreed amount 500.00
+      mockedVerifyEscrowFunded.mockResolvedValue({
+        funded: true,
+        amount: '250.00',
+        asset_code: 'USDC',
+      });
+
+      await expect(attachEscrowContract(user.id, deal.id, 'CONTRACT_ID_1')).rejects.toThrow(
+        ConflictError,
+      );
+    });
+
+    it('refuses when the on-chain funded asset does not match the deal asset', async () => {
+      const user = await createUser();
+      const channel = await createChannel(user.id);
+      const deal = await createDeal(user.id, dealInput(channel.id));
+      mockedVerifyEscrowFunded.mockResolvedValue({
+        funded: true,
+        amount: '500.00',
+        asset_code: 'EURC',
+      });
+
+      await expect(attachEscrowContract(user.id, deal.id, 'CONTRACT_ID_1')).rejects.toThrow(
+        ConflictError,
+      );
     });
 
     it('refuses to attach escrow to a deal that is not NEGOTIATING', async () => {
