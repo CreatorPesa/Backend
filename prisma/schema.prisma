@@ -5,6 +5,13 @@
 
 generator client {
   provider = "prisma-client-js"
+  // The runtime Docker image is node:20-alpine, which ships OpenSSL 3 with
+  // no `openssl` CLI on PATH — Prisma's own version auto-detection can't
+  // read it, silently defaults to the openssl-1.1.x musl engine, and the
+  // container crashes on first query ("Error loading shared library
+  // libssl.so.1.1: No such file or directory"). Declaring the target
+  // explicitly skips the broken detection instead of guessing wrong.
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
 }
 
 datasource db {
