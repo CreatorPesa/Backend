@@ -12,20 +12,30 @@ jest.mock('@/modules/sponsorship/escrow.service', () => ({
 }));
 jest.mock('@/queue/on-chain-queue', () => ({
   enqueueAttestDelivery: jest.fn(),
+  enqueueReleaseEscrow: jest.fn(),
+  enqueueRefundEscrow: jest.fn(),
 }));
 
 import { findDeliverableVideo } from '@/modules/sponsorship/deliverable.service';
 import { verifyEscrowFunded } from '@/modules/sponsorship/escrow.service';
-import { enqueueAttestDelivery } from '@/queue/on-chain-queue';
+import {
+  enqueueAttestDelivery,
+  enqueueRefundEscrow,
+  enqueueReleaseEscrow,
+} from '@/queue/on-chain-queue';
 import {
   attachEscrowContract,
   createDeal,
   detectAndAttestDelivery,
+  fileDispute,
+  resolveDispute,
 } from '@/modules/sponsorship/sponsorship.service';
 
 const mockedFindDeliverable = findDeliverableVideo as jest.Mock;
 const mockedVerifyEscrowFunded = verifyEscrowFunded as jest.Mock;
 const mockedEnqueueAttest = enqueueAttestDelivery as jest.Mock;
+const mockedEnqueueRelease = enqueueReleaseEscrow as jest.Mock;
+const mockedEnqueueRefund = enqueueRefundEscrow as jest.Mock;
 
 const dealInput = (channelId: string) => ({
   channelId,
@@ -42,6 +52,8 @@ describe('sponsorship.service', () => {
     await resetDatabase();
     mockedFindDeliverable.mockReset();
     mockedEnqueueAttest.mockReset();
+    mockedEnqueueRelease.mockReset();
+    mockedEnqueueRefund.mockReset();
     mockedVerifyEscrowFunded.mockReset();
     mockedVerifyEscrowFunded.mockResolvedValue({
       funded: true,
@@ -49,6 +61,18 @@ describe('sponsorship.service', () => {
       asset_code: 'USDC',
     });
   });
+
+  async function createDealInDisputeWindow(userId: string, channelId: string) {
+    const deal = await createDeal(userId, dealInput(channelId));
+    await attachEscrowContract(userId, deal.id, 'CONTRACT_ID_1');
+    return prisma.sponsorshipDeal.update({
+      where: { id: deal.id },
+      data: {
+        status: 'DISPUTE_WINDOW',
+        disputeWindowEndsAt: new Date(Date.now() + 60 * 60 * 1000),
+      },
+    });
+  }
 
   describe('createDeal', () => {
     it('creates a deal in NEGOTIATING status for the owning user', async () => {
@@ -204,6 +228,86 @@ describe('sponsorship.service', () => {
       // status only moves to DISPUTE_WINDOW once the worker confirms —
       // not here, on the synchronous request path.
       expect(updated.status).toBe('FUNDED');
+    });
+  });
+
+  describe('fileDispute', () => {
+    it('moves a deal from DISPUTE_WINDOW to DISPUTED', async () => {
+      const user = await createUser();
+      const channel = await createChannel(user.id);
+      const deal = await createDealInDisputeWindow(user.id, channel.id);
+
+      const updated = await fileDispute(deal.id, 'Video was taken down before the window ended');
+
+      expect(updated.status).toBe('DISPUTED');
+      expect(updated.disputeReason).toBe('Video was taken down before the window ended');
+      expect(updated.disputedAt).not.toBeNull();
+
+      const auditEntry = await prisma.auditLog.findFirst({
+        where: { action: 'SPONSORSHIP_DEAL_DISPUTED', entityId: deal.id },
+      });
+      expect(auditEntry).not.toBeNull();
+    });
+
+    it('refuses to dispute a deal outside its dispute window', async () => {
+      const user = await createUser();
+      const channel = await createChannel(user.id);
+      const deal = await createDeal(user.id, dealInput(channel.id)); // still NEGOTIATING
+
+      await expect(fileDispute(deal.id, 'too early')).rejects.toThrow(ConflictError);
+    });
+
+    it('rejects a non-existent deal', async () => {
+      await expect(fileDispute(randomUUID(), 'reason')).rejects.toThrow(NotFoundError);
+    });
+  });
+
+  describe('resolveDispute', () => {
+    it('queues a release with resolvedDispute:true when ruling for the creator', async () => {
+      const user = await createUser();
+      const channel = await createChannel(user.id);
+      const deal = await createDealInDisputeWindow(user.id, channel.id);
+      await fileDispute(deal.id, 'brand claims deliverable was late');
+
+      const result = await resolveDispute(deal.id, 'RELEASE', 'Delivered within the agreed spec');
+
+      expect(result.pending).toBe(true);
+      expect(result.deal.releaseStatus).toBe('PENDING');
+      expect(result.deal.resolutionNotes).toBe('Delivered within the agreed spec');
+      expect(mockedEnqueueRelease).toHaveBeenCalledWith(
+        expect.objectContaining({ dealId: deal.id, resolvedDispute: true }),
+      );
+      expect(mockedEnqueueRefund).not.toHaveBeenCalled();
+    });
+
+    it('queues a refund with the resolution reason when ruling against the creator', async () => {
+      const user = await createUser();
+      const channel = await createChannel(user.id);
+      const deal = await createDealInDisputeWindow(user.id, channel.id);
+      await fileDispute(deal.id, 'brand claims deliverable was late');
+
+      const result = await resolveDispute(deal.id, 'REFUND', 'Deliverable missed the spec');
+
+      expect(result.deal.releaseStatus).toBe('PENDING');
+      expect(mockedEnqueueRefund).toHaveBeenCalledWith(
+        expect.objectContaining({ dealId: deal.id, reason: 'Deliverable missed the spec' }),
+      );
+      expect(mockedEnqueueRelease).not.toHaveBeenCalled();
+    });
+
+    it('refuses to resolve a deal that is not disputed', async () => {
+      const user = await createUser();
+      const channel = await createChannel(user.id);
+      const deal = await createDealInDisputeWindow(user.id, channel.id); // DISPUTE_WINDOW, not DISPUTED
+
+      await expect(resolveDispute(deal.id, 'RELEASE', undefined)).rejects.toThrow(ConflictError);
+      expect(mockedEnqueueRelease).not.toHaveBeenCalled();
+    });
+
+    it('rejects a non-existent deal', async () => {
+      await expect(resolveDispute(randomUUID(), 'RELEASE', undefined)).rejects.toThrow(
+        NotFoundError,
+      );
     });
   });
 });
