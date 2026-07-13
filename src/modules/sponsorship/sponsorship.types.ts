@@ -20,3 +20,13 @@ export type CreateDealInput = z.infer<typeof createDealSchema>;
 export const attachEscrowSchema = z.object({
   escrowContractId: z.string().min(1),
 });
+
+export const fileDisputeSchema = z.object({
+  reason: z.string().min(1).max(2000),
+});
+
+export const resolveDisputeSchema = z.object({
+  outcome: z.enum(['RELEASE', 'REFUND']),
+  notes: z.string().max(2000).optional(),
+});
+export type ResolveDisputeOutcome = z.infer<typeof resolveDisputeSchema>['outcome'];

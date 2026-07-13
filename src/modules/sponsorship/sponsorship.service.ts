@@ -4,8 +4,12 @@ import { ForbiddenError, NotFoundError, ConflictError } from '@/lib/errors';
 import type { PaginationQuery } from '@/lib/pagination';
 import { findDeliverableVideo } from '@/modules/sponsorship/deliverable.service';
 import { verifyEscrowFunded } from '@/modules/sponsorship/escrow.service';
-import { enqueueAttestDelivery } from '@/queue/on-chain-queue';
-import type { CreateDealInput } from '@/modules/sponsorship/sponsorship.types';
+import {
+  enqueueAttestDelivery,
+  enqueueRefundEscrow,
+  enqueueReleaseEscrow,
+} from '@/queue/on-chain-queue';
+import type { CreateDealInput, ResolveDisputeOutcome } from '@/modules/sponsorship/sponsorship.types';
 
 export async function createDeal(userId: string, input: CreateDealInput) {
   const channel = await prisma.channel.findUnique({ where: { id: input.channelId } });
@@ -152,4 +156,86 @@ export async function detectAndAttestDelivery(userId: string, dealId: string, tr
   });
 
   return { deal: updated, matched: true as const, evidenceUri, pending: true as const };
+}
+
+// Files a dispute against a deal in its dispute window. There's no
+// brand-facing session to authenticate this call (see the OPS_API_KEY
+// comment in config/env.ts), so this is only reachable via the
+// ops-guarded /sponsorship/ops routes — an operator files it on the
+// brand's behalf. Filing blocks the automatic release sweep (see
+// dispute-window.sweep.ts) until an ops resolution picks an outcome.
+export async function fileDispute(dealId: string, reason: string, traceId?: string) {
+  const deal = await prisma.sponsorshipDeal.findUnique({ where: { id: dealId } });
+  if (!deal) throw new NotFoundError('Deal not found');
+  if (deal.status !== 'DISPUTE_WINDOW') {
+    throw new ConflictError('Deal must be in its dispute window to file a dispute');
+  }
+
+  const updated = await prisma.sponsorshipDeal.update({
+    where: { id: dealId },
+    data: { status: 'DISPUTED', disputeReason: reason, disputedAt: new Date() },
+  });
+
+  await prisma.auditLog.create({
+    data: {
+      action: 'SPONSORSHIP_DEAL_DISPUTED',
+      entityType: 'SponsorshipDeal',
+      entityId: dealId,
+      metadata: { reason, traceId },
+    },
+  });
+
+  return updated;
+}
+
+// Resolves a disputed deal one way or the other and queues the matching
+// on-chain write — the Soroban call itself runs in the worker process,
+// same async pattern as detectAndAttestDelivery. Ops-only, for the same
+// reason as fileDispute above.
+export async function resolveDispute(
+  dealId: string,
+  outcome: ResolveDisputeOutcome,
+  notes: string | undefined,
+  traceId?: string,
+) {
+  const deal = await prisma.sponsorshipDeal.findUnique({ where: { id: dealId } });
+  if (!deal) throw new NotFoundError('Deal not found');
+  if (deal.status !== 'DISPUTED') {
+    throw new ConflictError('Deal must be disputed to resolve');
+  }
+  if (!deal.escrowContractId) {
+    throw new ConflictError('Deal has no escrow contract attached');
+  }
+
+  const updated = await prisma.sponsorshipDeal.update({
+    where: { id: dealId },
+    data: { resolutionNotes: notes, resolvedAt: new Date(), releaseStatus: 'PENDING' },
+  });
+
+  await prisma.auditLog.create({
+    data: {
+      action: 'SPONSORSHIP_DEAL_RESOLUTION_QUEUED',
+      entityType: 'SponsorshipDeal',
+      entityId: dealId,
+      metadata: { outcome, notes, traceId },
+    },
+  });
+
+  if (outcome === 'RELEASE') {
+    await enqueueReleaseEscrow({
+      dealId: deal.id,
+      escrowContractId: deal.escrowContractId,
+      resolvedDispute: true,
+      traceId,
+    });
+  } else {
+    await enqueueRefundEscrow({
+      dealId: deal.id,
+      escrowContractId: deal.escrowContractId,
+      reason: notes ?? deal.disputeReason ?? 'Dispute resolved against the creator',
+      traceId,
+    });
+  }
+
+  return { deal: updated, pending: true as const };
 }
