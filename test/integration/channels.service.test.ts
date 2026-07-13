@@ -1,6 +1,8 @@
 import { randomUUID } from 'crypto';
 import { prisma } from '@/lib/prisma';
 import { ForbiddenError, NotFoundError } from '@/lib/errors';
+import { redisPublisher } from '@/lib/redis';
+import { REALTIME_CHANNELS } from '@/realtime/pubsub';
 import { resetDatabase } from '../helpers/reset-db';
 import { createChannel, createUser, fakeStellarAddress } from '../helpers/factories';
 
@@ -44,6 +46,25 @@ describe('channels.service', () => {
         where: { action: 'CHANNEL_WALLET_LINK_REQUESTED', entityId: channel.id },
       });
       expect(auditEntry).not.toBeNull();
+    });
+
+    it('publishes a known-account-linked event so the indexer picks up the address immediately', async () => {
+      const user = await createUser();
+      const channel = await createChannel(user.id);
+      const address = fakeStellarAddress();
+      const publishSpy = jest.spyOn(redisPublisher, 'publish');
+
+      await linkWalletToChannel({
+        userId: user.id,
+        channelId: channel.id,
+        stellarAddress: address,
+      });
+
+      expect(publishSpy).toHaveBeenCalledWith(
+        REALTIME_CHANNELS.knownAccountLinked,
+        JSON.stringify({ stellarAddress: address, channelId: channel.id }),
+      );
+      publishSpy.mockRestore();
     });
 
     it('rejects linking a wallet to a channel owned by a different user', async () => {
