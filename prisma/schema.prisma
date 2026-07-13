@@ -233,6 +233,15 @@ model SponsorshipDeal {
   // Tracks the async delivery-attestation write queued once a deliverable
   // is detected — the on-chain call runs in the worker process.
   attestationStatus   ChainWriteStatus?
+  // Tracks the async release/refund write queued once the dispute window
+  // elapses undisputed, or once an ops resolution picks an outcome — the
+  // on-chain call runs in the worker process. See escrow.service.ts.
+  releaseStatus       ChainWriteStatus?
+  disputeReason       String?
+  disputedAt          DateTime?
+  resolutionNotes     String?
+  resolvedAt          DateTime?
+  refundedAt          DateTime?
   fundedAt            DateTime?
   deliveryAttestedAt  DateTime?
   disputeWindowEndsAt DateTime?
