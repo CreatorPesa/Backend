@@ -52,6 +52,15 @@ const envSchema = z.object({
   DEFAULT_ANCHOR_DOMAIN: z.string().default('testanchor.stellar.org'),
   ASSET_CODE: z.string().default('USDC'),
   ASSET_ISSUER: z.string().optional(),
+
+  // Guards the sponsorship dispute/resolve endpoints (see
+  // src/middleware/require-ops-auth.ts). There's no staff/admin role in
+  // this system yet — brands aren't User accounts, so disputes can't be
+  // filed through the creator-authenticated session either. A shared
+  // bearer key for the small operator team is a stopgap, not a design:
+  // the real fix is a brand-facing auth flow and/or a proper role system,
+  // tracked as follow-up rather than solved here.
+  OPS_API_KEY: z.string().min(32, 'OPS_API_KEY must be at least 32 characters').optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -75,6 +84,12 @@ function loadEnv(): Env {
     console.error(
       'SIGNING_KEY_PROVIDER=kms-envelope requires STELLAR_VERIFIER_SECRET_ENCRYPTED to be set',
     );
+    process.exit(1);
+  }
+
+  if (parsed.data.NODE_ENV === 'production' && !parsed.data.OPS_API_KEY) {
+    // eslint-disable-next-line no-console
+    console.error('OPS_API_KEY is required in production (guards the dispute/resolve endpoints)');
     process.exit(1);
   }
 

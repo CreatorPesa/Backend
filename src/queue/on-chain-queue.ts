@@ -21,8 +21,26 @@ export interface AttestDeliveryJob {
   traceId?: string;
 }
 
-type OnChainJobPayload = RegisterChannelJob | AttestDeliveryJob;
-type OnChainJobName = 'register-channel' | 'attest-delivery';
+export interface ReleaseEscrowJob {
+  dealId: string;
+  escrowContractId: string;
+  // Set only when release follows an ops dispute resolution rather than an
+  // undisputed dispute window elapsing — the worker uses this to pick
+  // which deal status the confirmed write lands on (RESOLVED vs RELEASED).
+  resolvedDispute?: boolean;
+  traceId?: string;
+}
+
+export interface RefundEscrowJob {
+  dealId: string;
+  escrowContractId: string;
+  reason: string;
+  traceId?: string;
+}
+
+type OnChainJobPayload =
+  RegisterChannelJob | AttestDeliveryJob | ReleaseEscrowJob | RefundEscrowJob;
+type OnChainJobName = 'register-channel' | 'attest-delivery' | 'release-escrow' | 'refund-escrow';
 
 // Registry writes and escrow attestations hit Soroban RPC, which has no
 // place in an HTTP request/response cycle — this queue moves them into the
@@ -47,4 +65,12 @@ export async function enqueueRegisterChannel(payload: RegisterChannelJob): Promi
 
 export async function enqueueAttestDelivery(payload: AttestDeliveryJob): Promise<void> {
   await onChainQueue.add('attest-delivery', payload);
+}
+
+export async function enqueueReleaseEscrow(payload: ReleaseEscrowJob): Promise<void> {
+  await onChainQueue.add('release-escrow', payload);
+}
+
+export async function enqueueRefundEscrow(payload: RefundEscrowJob): Promise<void> {
+  await onChainQueue.add('refund-escrow', payload);
 }
