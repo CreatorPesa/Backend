@@ -43,7 +43,7 @@ async function pollOnce(): Promise<void> {
 
       const dealId = scValToNative(event.value) as string;
       await prisma.sponsorshipDeal.updateMany({
-        where: { escrowContractId: dealId },
+        where: { id: dealId },
         data: {
           status,
           ...(status === 'DELIVERY_ATTESTED' ? { deliveryAttestedAt: new Date() } : {}),
