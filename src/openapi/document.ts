@@ -9,7 +9,12 @@ import {
   refreshRequestSchema,
 } from '@/modules/auth/auth.types';
 import { initiateTipSchema, initiateWithdrawalSchema } from '@/modules/payments/payments.types';
-import { attachEscrowSchema, createDealSchema } from '@/modules/sponsorship/sponsorship.types';
+import {
+  attachEscrowSchema,
+  createDealSchema,
+  fileDisputeSchema,
+  resolveDisputeSchema,
+} from '@/modules/sponsorship/sponsorship.types';
 import {
   channelSchema,
   errorResponseSchema,
@@ -25,6 +30,13 @@ registry.registerComponent('securitySchemes', 'bearerAuth', {
   type: 'http',
   scheme: 'bearer',
   bearerFormat: 'JWT',
+});
+
+// Guards /sponsorship/ops/* — a shared operator key, not a creator session.
+// See the OPS_API_KEY comment in config/env.ts.
+registry.registerComponent('securitySchemes', 'opsAuth', {
+  type: 'http',
+  scheme: 'bearer',
 });
 
 const withError = (description: string) => ({
@@ -375,6 +387,50 @@ registry.registerPath({
       },
     },
     409: withError('Deal is not FUNDED, or has no escrow contract attached'),
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/sponsorship/ops/deals/{dealId}/dispute',
+  tags: ['Sponsorship'],
+  summary: 'File a dispute against a deal in its dispute window (ops-only)',
+  security: [{ opsAuth: [] }],
+  request: {
+    params: idParam('dealId'),
+    body: { content: { 'application/json': { schema: fileDisputeSchema } }, required: true },
+  },
+  responses: {
+    200: {
+      description: 'Deal moved to DISPUTED',
+      content: { 'application/json': { schema: z.object({ deal: sponsorshipDealSchema }) } },
+    },
+    401: withError('Missing or invalid ops API key'),
+    409: withError('Deal is not in its dispute window'),
+  },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/api/sponsorship/ops/deals/{dealId}/resolve',
+  tags: ['Sponsorship'],
+  summary: 'Resolve a disputed deal by releasing to the creator or refunding the brand (ops-only)',
+  security: [{ opsAuth: [] }],
+  request: {
+    params: idParam('dealId'),
+    body: { content: { 'application/json': { schema: resolveDisputeSchema } }, required: true },
+  },
+  responses: {
+    202: {
+      description: 'Resolution recorded; on-chain release/refund queued (releaseStatus: PENDING)',
+      content: {
+        'application/json': {
+          schema: z.object({ deal: sponsorshipDealSchema, pending: z.literal(true) }),
+        },
+      },
+    },
+    401: withError('Missing or invalid ops API key'),
+    409: withError('Deal is not DISPUTED, or has no escrow contract attached'),
   },
 });
 
