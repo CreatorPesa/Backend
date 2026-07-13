@@ -34,7 +34,7 @@ This is a scaffold: routing, data model, auth, and the three external integratio
 - [x] Sponsorship deal CRUD + deliverable detection + async escrow attestation (pending final contract ABI)
 - [x] WebSocket realtime gateway
 - [x] Idempotency-Key support on payment initiation, pagination on list endpoints, Redis-backed rate limiting, audit logging on payment/sponsorship state changes
-- [x] Integration test suite (57 tests) covering payment orchestration, session rotation, channel linking, sponsorship state transitions, payment reconciliation, and the signing-key provider — against a real Postgres test database, with only genuine external systems (anchor, YouTube, BullMQ, KMS) mocked
+- [x] Integration test suite (87 tests) covering payment orchestration, session rotation, channel linking, sponsorship state transitions, escrow dispute resolution, payment reconciliation, and the signing-key provider — against a real Postgres test database, with only genuine external systems (anchor, YouTube, BullMQ, KMS) mocked
 - [x] OpenAPI 3.0 spec generated from the actual Zod validators, served at `/api/docs` (Swagger UI) and `/api/openapi.json`
 - [x] Pluggable signing-key provider (`SIGNING_KEY_PROVIDER=env|kms-envelope`) — the verifier secret can be AWS KMS-encrypted rather than sitting in plaintext config
 - [x] Request correlation ID threaded from the HTTP request through the queued BullMQ job into the worker's logs and audit trail — the one place correlation was silently lost once work crossed the process boundary
