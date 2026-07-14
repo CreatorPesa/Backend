@@ -9,7 +9,10 @@ import {
   enqueueRefundEscrow,
   enqueueReleaseEscrow,
 } from '@/queue/on-chain-queue';
-import type { CreateDealInput, ResolveDisputeOutcome } from '@/modules/sponsorship/sponsorship.types';
+import type {
+  CreateDealInput,
+  ResolveDisputeOutcome,
+} from '@/modules/sponsorship/sponsorship.types';
 
 export async function createDeal(userId: string, input: CreateDealInput) {
   const channel = await prisma.channel.findUnique({ where: { id: input.channelId } });
