@@ -57,6 +57,13 @@ export const envSchema = z.object({
 
   // Anchors
   DEFAULT_ANCHOR_DOMAIN: z.string().default('testanchor.stellar.org'),
+  // Comma-separated home domains a client may pick via `anchorDomain` on
+  // POST /payments/tips and /payments/withdrawals, in addition to
+  // DEFAULT_ANCHOR_DOMAIN. The backend fetches that domain's stellar.toml
+  // and then calls whatever endpoints it advertises, so accepting any
+  // client-supplied domain would let an unauthenticated caller make this
+  // server send requests to arbitrary hosts (SSRF).
+  ANCHOR_DOMAINS: z.string().optional(),
   ASSET_CODE: z.string().default('USDC'),
   ASSET_ISSUER: z.string().optional(),
 
@@ -106,3 +113,9 @@ function loadEnv(): Env {
 export const env = loadEnv();
 export const isProduction = env.NODE_ENV === 'production';
 export const isTest = env.NODE_ENV === 'test';
+
+export const allowedAnchorDomains: ReadonlySet<string> = new Set(
+  [env.DEFAULT_ANCHOR_DOMAIN, ...(env.ANCHOR_DOMAINS ?? '').split(',')]
+    .map((domain) => domain.trim().toLowerCase())
+    .filter(Boolean),
+);
