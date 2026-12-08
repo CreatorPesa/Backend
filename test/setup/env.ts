@@ -55,6 +55,7 @@ const TEST_ENV: Record<string, string | undefined> = {
   ANCHOR_DOMAINS: undefined,
   ASSET_CODE: 'USDC',
   ASSET_ISSUER: undefined,
+  OVERLAY_SIGNING_SECRET: 'test-overlay-secret-please-change-32chars',
 
   OPS_API_KEY: 'test-ops-api-key-please-change-32characters',
 };

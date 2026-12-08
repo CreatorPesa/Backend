@@ -4,6 +4,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { logger } from '@/lib/logger';
 import { redisSubscriber } from '@/lib/redis';
 import { REALTIME_CHANNELS } from '@/realtime/pubsub';
+import { authorizeChannelSubscription, WS_CLOSE } from '@/realtime/ws-auth';
 
 // Fans out Redis pub/sub messages (published by the chain indexer on
 // payment settlement) to connected clients — the creator dashboard and the
@@ -44,25 +45,44 @@ export function attachWebSocketServer(httpServer: HttpServer): WebSocketServer {
   });
 
   wss.on('connection', (socket, request) => {
+    socket.on('error', (err) => {
+      logger.warn({ err }, 'websocket client error');
+    });
+
     const url = new URL(request.url ?? '', 'http://internal');
     const channelId = url.searchParams.get('channelId');
+    const token = url.searchParams.get('token');
 
     if (!channelId) {
-      socket.close(4000, 'channelId query parameter is required');
+      socket.close(WS_CLOSE.missingChannelId, 'channelId query parameter is required');
       return;
     }
 
-    subscribeSocket(channelId, socket);
-    logger.debug({ channelId }, 'websocket client connected');
+    // Nothing is subscribed until the token checks out, so an unauthorised
+    // client never receives a single event.
+    authorizeChannelSubscription(channelId, token)
+      .then((auth) => {
+        if (!auth.ok) {
+          logger.debug({ channelId, code: auth.code }, 'websocket client rejected');
+          socket.close(auth.code, auth.reason);
+          return;
+        }
+        // The client may have gone away while the token was being checked;
+        // subscribing it now would leak an entry that no 'close' event cleans up.
+        if (socket.readyState !== WebSocket.OPEN) return;
 
-    socket.on('close', () => {
-      unsubscribeSocket(channelId, socket);
-      logger.debug({ channelId }, 'websocket client disconnected');
-    });
+        subscribeSocket(channelId, socket);
+        logger.debug({ channelId, via: auth.via }, 'websocket client connected');
 
-    socket.on('error', (err) => {
-      logger.warn({ err, channelId }, 'websocket client error');
-    });
+        socket.on('close', () => {
+          unsubscribeSocket(channelId, socket);
+          logger.debug({ channelId }, 'websocket client disconnected');
+        });
+      })
+      .catch((err: unknown) => {
+        logger.error({ err, channelId }, 'websocket authorisation failed');
+        socket.close(1011, 'internal error');
+      });
   });
 
   return wss;
