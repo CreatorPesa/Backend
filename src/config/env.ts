@@ -1,7 +1,14 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import { z } from 'zod';
 
-const envSchema = z.object({
+// Tests must never pick up a developer's real .env (real Google, Stellar
+// or AWS credentials): test/setup/env.ts sets NODE_ENV=test and every
+// variable below explicitly before this module is first imported.
+if (process.env.NODE_ENV !== 'test') {
+  dotenv.config();
+}
+
+export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),

@@ -21,14 +21,16 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
-    "test": "jest --runInBand",
+    "test": "jest",
     "test:watch": "jest --watch",
-    "test:db:setup": "docker compose exec -T postgres psql -U creatorpesa -d creatorpesa -c 'CREATE DATABASE creatorpesa_test;' || true; DATABASE_URL=postgresql://creatorpesa:creatorpesa@localhost:5432/creatorpesa_test npx prisma migrate deploy",
+    "test:db:setup": "docker compose exec -T postgres psql -U creatorpesa -d creatorpesa -c \"CREATE DATABASE creatorpesa_test;\" || true; DATABASE_URL=postgresql://creatorpesa:creatorpesa@localhost:5432/creatorpesa_test prisma migrate deploy",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
-    "prepare": "husky"
+    "prepare": "husky",
+    "test:integration": "jest -c jest.integration.config.js --runInBand",
+    "test:all": "npm test && npm run test:integration"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^7.3.4",
