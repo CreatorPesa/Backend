@@ -10,6 +10,7 @@ export interface IncomingPayment {
   to: string;
   from: string;
   assetCode?: string;
+  assetIssuer?: string;
   amount: string;
   transactionHash: string;
   memo?: string;
@@ -44,6 +45,17 @@ async function recordUnmatchedPayment(
 // overlay).
 export async function handleIncomingPayment(payment: IncomingPayment): Promise<void> {
   if (payment.assetCode && payment.assetCode !== env.ASSET_CODE) return;
+  // An asset code is not unique on Stellar: anyone can issue their own
+  // "USDC". Without this check, a worthless token sent with a tip's memo to
+  // a creator who trusts more than one issuer would settle the tip. Only
+  // enforced when ASSET_ISSUER is configured.
+  if (env.ASSET_ISSUER && payment.assetIssuer !== env.ASSET_ISSUER) {
+    logger.warn(
+      { payment, expectedIssuer: env.ASSET_ISSUER },
+      'ignoring payment in an asset with the right code but the wrong issuer',
+    );
+    return;
+  }
 
   const channelId = lookupChannelId(payment.to);
   if (!channelId) return; // not one of our creators' wallets

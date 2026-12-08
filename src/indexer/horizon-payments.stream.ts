@@ -36,6 +36,7 @@ async function processRecord(record: PaymentStreamRecord): Promise<void> {
         to: record.to,
         from: record.from,
         assetCode: record.asset_code,
+        assetIssuer: record.asset_issuer,
         amount: record.amount,
         transactionHash: record.transaction_hash,
         memo: tx.memo ?? undefined,

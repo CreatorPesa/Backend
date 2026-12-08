@@ -1,3 +1,4 @@
+import { env } from '@/config/env';
 import { prisma } from '@/lib/prisma';
 import { resetDatabase } from '../helpers/reset-db';
 import { createChannel, createUser, fakeMemo, fakeStellarAddress } from '../helpers/factories';
@@ -75,6 +76,62 @@ describe('handleIncomingPayment', () => {
     // The ledger keeps the real received figure, not the originally
     // expected amount — otherwise the overpaid surplus is unaccounted for.
     expect(updated.receivedAmount?.toString()).toBe('5.5');
+  });
+
+  describe('when ASSET_ISSUER is configured', () => {
+    const usdcIssuer = fakeStellarAddress();
+    const mutableEnv = env as { ASSET_ISSUER?: string };
+
+    beforeEach(() => {
+      mutableEnv.ASSET_ISSUER = usdcIssuer;
+    });
+
+    afterEach(() => {
+      delete mutableEnv.ASSET_ISSUER;
+    });
+
+    it('ignores a same-code asset from a different issuer', async () => {
+      const user = await createUser();
+      const channel = await createChannel(user.id, { stellarAddress: fakeStellarAddress() });
+      const memo = fakeMemo();
+      const event = await createPendingPaymentEvent(channel.id, '5.0000000', memo);
+      mockedLookup.mockReturnValue(channel.id);
+
+      await handleIncomingPayment({
+        to: channel.stellarAddress!,
+        from: 'GSOMEFAN',
+        assetCode: 'USDC',
+        assetIssuer: fakeStellarAddress(),
+        amount: '5',
+        transactionHash: 'fake-usdc-tx',
+        memo,
+      });
+
+      const unchanged = await prisma.paymentEvent.findUniqueOrThrow({ where: { id: event.id } });
+      expect(unchanged.status).toBe('ANCHOR_PROCESSING');
+      expect(unchanged.stellarTxHash).toBeNull();
+    });
+
+    it("settles the configured issuer's asset", async () => {
+      const user = await createUser();
+      const channel = await createChannel(user.id, { stellarAddress: fakeStellarAddress() });
+      const memo = fakeMemo();
+      const event = await createPendingPaymentEvent(channel.id, '5.0000000', memo);
+      mockedLookup.mockReturnValue(channel.id);
+
+      await handleIncomingPayment({
+        to: channel.stellarAddress!,
+        from: 'GSOMEFAN',
+        assetCode: 'USDC',
+        assetIssuer: usdcIssuer,
+        amount: '5',
+        transactionHash: 'real-usdc-tx',
+        memo,
+      });
+
+      const updated = await prisma.paymentEvent.findUniqueOrThrow({ where: { id: event.id } });
+      expect(updated.status).toBe('ONCHAIN_SETTLED');
+    });
   });
 
   it('flags AMOUNT_MISMATCH instead of settling on underpayment', async () => {
