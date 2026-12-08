@@ -1,7 +1,10 @@
 node_modules
 dist
 coverage
+*.tsbuildinfo
 .env
-.env.local
+.env.*
+!.env.example
 .git
+.github
 *.log
