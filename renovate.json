@@ -1,0 +1,75 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Dependency updates for npm, Docker images (Dockerfile, docker-compose.yml, CI service containers) and GitHub Actions. See CONTRIBUTING.md#dependencies.",
+  "extends": [
+    "config:recommended",
+    ":dependencyDashboard",
+    ":semanticCommits",
+    ":enableVulnerabilityAlertsWithLabel(security)",
+    "helpers:pinGitHubActionDigestsToSemver"
+  ],
+  "timezone": "Africa/Nairobi",
+  "schedule": ["before 6am on monday"],
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  "labels": ["dependencies"],
+  "rangeStrategy": "bump",
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 6am on the first day of the month"]
+  },
+  "vulnerabilityAlerts": {
+    "schedule": ["at any time"]
+  },
+  "packageRules": [
+    {
+      "description": "Majors get a dependency-dashboard approval first: they need code changes (zod 4, eslint flat config, jest 30, stellar-sdk, googleapis).",
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Non-major dev tooling in one weekly PR.",
+      "matchDepTypes": ["devDependencies"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "dev dependencies (non-major)"
+    },
+    {
+      "description": "prisma and @prisma/client must stay on the same version.",
+      "matchPackageNames": ["prisma", "@prisma/client"],
+      "groupName": "prisma"
+    },
+    {
+      "description": "jest, ts-jest and @types/jest move together.",
+      "matchPackageNames": ["jest", "ts-jest", "@types/jest"],
+      "groupName": "jest"
+    },
+    {
+      "description": "eslint and typescript-eslint move together.",
+      "matchPackageNames": ["eslint", "@typescript-eslint/{/,}**", "eslint-config-prettier"],
+      "groupName": "eslint"
+    },
+    {
+      "description": "One Node.js version everywhere: .nvmrc, Dockerfile base image, engines, packageManager.",
+      "matchPackageNames": ["node", "npm"],
+      "groupName": "Node.js and npm"
+    },
+    {
+      "description": "Stay on Node LTS (even) majors.",
+      "matchDatasources": ["docker", "node-version"],
+      "matchPackageNames": ["node"],
+      "allowedVersions": "/^\\d*[02468](\\.|$)/"
+    },
+    {
+      "description": "Postgres and Redis images are pinned in both docker-compose.yml and the CI service containers; update them in one PR so the two never drift.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["postgres", "redis"],
+      "groupName": "database images"
+    },
+    {
+      "description": "GitHub Actions non-major updates in one PR.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "GitHub Actions (non-major)"
+    }
+  ]
+}

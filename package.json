@@ -5,8 +5,9 @@
   "private": true,
   "license": "MIT",
   "engines": {
-    "node": ">=20"
+    "node": ">=24.11.0 <25"
   },
+  "packageManager": "npm@11.21.3",
   "type": "commonjs",
   "main": "dist/server.js",
   "scripts": {
@@ -20,12 +21,15 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
-    "test": "jest --runInBand",
+    "test": "jest",
+    "test:integration": "jest -c jest.integration.config.js --runInBand",
+    "test:all": "npm test && npm run test:integration",
     "test:watch": "jest --watch",
-    "test:db:setup": "docker compose exec -T postgres psql -U creatorpesa -d creatorpesa -c 'CREATE DATABASE creatorpesa_test;' || true; DATABASE_URL=postgresql://creatorpesa:creatorpesa@localhost:5432/creatorpesa_test npx prisma migrate deploy",
+    "test:db:setup": "docker compose exec -T postgres psql -U creatorpesa -d creatorpesa -c \"CREATE DATABASE creatorpesa_test;\" || true; docker compose exec -T postgres psql -U creatorpesa -d creatorpesa -c \"CREATE DATABASE creatorpesa_shadow;\" || true; DATABASE_URL=postgresql://creatorpesa:creatorpesa@localhost:5432/creatorpesa_test prisma migrate deploy",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
+    "prisma:check": "prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma --shadow-database-url \"$SHADOW_DATABASE_URL\" --exit-code",
     "prisma:studio": "prisma studio",
     "prepare": "husky"
   },
@@ -86,5 +90,13 @@
       "eslint --fix",
       "prettier --write"
     ]
+  },
+  "allowScripts": {
+    "prisma": true,
+    "@prisma/client": true,
+    "@prisma/engines": true,
+    "esbuild": true,
+    "@scarf/scarf": false,
+    "msgpackr-extract": false
   }
 }

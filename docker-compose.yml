@@ -2,7 +2,7 @@ name: creatorpesa-backend
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine # keep in sync with .github/workflows/ci.yml
     restart: unless-stopped
     environment:
       POSTGRES_USER: creatorpesa
@@ -19,7 +19,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine # keep in sync with .github/workflows/ci.yml
     restart: unless-stopped
     ports:
       - '6379:6379'

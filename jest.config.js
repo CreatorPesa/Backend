@@ -1,16 +1,16 @@
+// Unit tests: `npm test`. Colocated next to the code as src/**/*.test.ts,
+// plus test/unit/**/*.test.ts. They need no Postgres, Redis or network
+// access (see test/setup/unit-env.ts); anything that does belongs in
+// test/integration and runs with jest.integration.config.js.
+
+const shared = require('./jest.shared');
+
 /** @type {import('jest').Config} */
 module.exports = {
-  preset: 'ts-jest',
-  testEnvironment: 'node',
-  rootDir: '.',
-  roots: ['<rootDir>/src', '<rootDir>/test'],
+  ...shared,
+  displayName: 'unit',
+  roots: ['<rootDir>/src', '<rootDir>/test/unit'],
   testMatch: ['**/*.test.ts'],
-  setupFiles: ['<rootDir>/test/setup-env.ts'],
-  moduleNameMapper: {
-    '^@/(.*)$': '<rootDir>/src/$1',
-  },
-  setupFilesAfterEnv: ['<rootDir>/test/jest.setup.ts'],
-  collectCoverageFrom: ['src/**/*.ts', '!src/**/*.types.ts', '!src/server.ts', '!src/worker.ts'],
-  coverageDirectory: 'coverage',
-  clearMocks: true,
+  setupFiles: ['<rootDir>/test/setup/unit-env.ts'],
+  setupFilesAfterEnv: ['<rootDir>/test/setup/network-guard-assert.ts'],
 };

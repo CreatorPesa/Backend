@@ -5,7 +5,7 @@
 
 generator client {
   provider = "prisma-client-js"
-  // The runtime Docker image is node:20-alpine, which ships OpenSSL 3 with
+  // The runtime Docker image is node:24-alpine, which ships OpenSSL 3 with
   // no `openssl` CLI on PATH — Prisma's own version auto-detection can't
   // read it, silently defaults to the openssl-1.1.x musl engine, and the
   // container crashes on first query ("Error loading shared library

@@ -1,8 +1,8 @@
 # CreatorPesa Backend
 
 [![CI](https://github.com/CreatorPesa/Backend/actions/workflows/ci.yml/badge.svg)](https://github.com/CreatorPesa/Backend/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#license)
-[![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](#tech-stack)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Node](https://img.shields.io/badge/node-24%20LTS-brightgreen)](.nvmrc)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6)](#tech-stack)
 
 The service layer of CreatorPesa — identity verification, non-custodial payment orchestration, chain indexing, and the public API.
@@ -11,7 +11,7 @@ The service layer of CreatorPesa — identity verification, non-custodial paymen
 
 African video creators are stuck depending on AdSense as their only payout rail — months-long PIN verification, a $100 threshold, and fee-heavy USD wires. CreatorPesa gives them a second rail: fans tip and sponsors pay directly, settling instantly as USDC on Stellar and cashing out to mobile money or a local bank through Stellar anchors.
 
-This repository is the `backend` of CreatorPesa's three-repo system (`frontend`, `backend`, `contracts`). It owns:
+This repository is the backend of CreatorPesa's three-repo system (see [How the repos fit together](#how-the-repos-fit-together)). It owns:
 
 - **Identity** — Google OAuth login, YouTube channel ownership verification, and an on-chain Creator Registry submission that makes the channel↔wallet mapping independently auditable.
 - **Payments** — SEP-24 interactive deposit/withdraw and SEP-31 direct payment orchestration against Stellar anchors, with every fiat leg reconciled to its on-chain leg by memo.
@@ -21,7 +21,23 @@ This repository is the `backend` of CreatorPesa's three-repo system (`frontend`,
 
 Non-custodial by design: the backend never holds creator funds. Creators sign with their own Stellar keypair (Freighter); the backend's only signing key is an operational "verifier" key used for registry writes and delivery attestations, obtained through a pluggable provider (`src/lib/signing-key-provider.ts`) — plaintext env var locally, AWS KMS-encrypted outside local dev.
 
-## Status
+## Project status
+
+**Pre-1.0, testnet only, not audited.** Don't point it at mainnet or real funds. The code runs end to end against Stellar testnet, but the Soroban contract ABIs it calls are still placeholders until [Contracts](https://github.com/CreatorPesa/Contracts) settles them (see the `TODO`s in `src/modules/auth/registry.service.ts` and `src/modules/sponsorship/escrow.service.ts`). There are no releases yet; `main` is the development branch.
+
+The project is open to contributors, including through the Stellar Drips Wave program. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and issues labelled `good first issue` or `help wanted`.
+
+## How the repos fit together
+
+| Repo                                                              | Role                                                          | Talks to this backend via                                                                                                                         |
+| ----------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [CreatorPesa/Frontend](https://github.com/CreatorPesa/Frontend)   | Next.js creator dashboard, public tipping pages, OBS overlay  | REST under `/api` (`CORS_ORIGIN`/`FRONTEND_URL`), the OAuth redirect to `/auth/callback`, and the `/ws` WebSocket                                 |
+| **CreatorPesa/Backend** (this repo)                               | API process + worker process                                  | —                                                                                                                                                 |
+| [CreatorPesa/Contracts](https://github.com/CreatorPesa/Contracts) | Soroban contracts: Creator Registry, escrow, payment splitter | The worker calls them through Soroban RPC with the operational key (`CREATOR_REGISTRY_CONTRACT_ID`, `ESCROW_CONTRACT_ID`) and polls escrow events |
+
+A change to an API route or response shape usually needs a matching Frontend change; a change to a contract entrypoint or event needs a matching change in `src/modules/*/…service.ts` or `src/indexer/`. Link the PRs to each other.
+
+### Feature checklist
 
 This is a scaffold: routing, data model, auth, and the three external integrations (Google/YouTube, Stellar anchors, Horizon/Soroban) are wired and type-checked end to end, verified locally against a real Postgres/Redis/Stellar-testnet stack. What's still open:
 
@@ -34,7 +50,7 @@ This is a scaffold: routing, data model, auth, and the three external integratio
 - [x] Sponsorship deal CRUD + deliverable detection + async escrow attestation (pending final contract ABI)
 - [x] WebSocket realtime gateway
 - [x] Idempotency-Key support on payment initiation, pagination on list endpoints, Redis-backed rate limiting, audit logging on payment/sponsorship state changes
-- [x] Integration test suite (87 tests) covering payment orchestration, session rotation, channel linking, sponsorship state transitions, escrow dispute resolution, payment reconciliation, and the signing-key provider — against a real Postgres test database, with only genuine external systems (anchor, YouTube, BullMQ, KMS) mocked
+- [x] Test suites: 104 unit tests (no infrastructure) and 91 integration tests covering payment orchestration, session rotation, the OAuth/exchange-code HTTP flow, channel linking, sponsorship state transitions, escrow dispute resolution, payment reconciliation, rate limiting and the signing-key provider. Integration tests run against a real Postgres test database and Redis; external systems (anchors, Google/YouTube, Horizon/Soroban, KMS) are always mocked, and a network guard fails any test that tries to reach them
 - [x] OpenAPI 3.0 spec generated from the actual Zod validators, served at `/api/docs` (Swagger UI) and `/api/openapi.json`
 - [x] Pluggable signing-key provider (`SIGNING_KEY_PROVIDER=env|kms-envelope`) — the verifier secret can be AWS KMS-encrypted rather than sitting in plaintext config
 - [x] Request correlation ID threaded from the HTTP request through the queued BullMQ job into the worker's logs and audit trail — the one place correlation was silently lost once work crossed the process boundary
@@ -61,6 +77,7 @@ graph TB
     subgraph Worker["Worker process (src/worker.ts)"]
         IDX[Chain Indexer]
         OCW[On-Chain Write Worker — BullMQ]
+        SWEEP[Dispute-window sweep]
     end
 
     subgraph External
@@ -84,14 +101,16 @@ graph TB
     AUTH -->|enqueue register-channel| REDIS
     PAY --> ANCHOR
     SPON --> GOOGLE
-    SPON -->|enqueue attest-delivery| REDIS
+    SPON -->|enqueue attest / release / refund| REDIS
+    SWEEP -->|enqueue release-escrow| REDIS
+    SWEEP --> DB
 
     AUTH --> DB
     PAY --> DB
     SPON --> DB
 
     REDIS -->|BullMQ job| OCW
-    OCW -->|register / attest| HORIZON
+    OCW -->|register / attest / release / refund| HORIZON
     OCW --> KMS
     OCW --> DB
     OCW -->|publish| REDIS
@@ -116,10 +135,11 @@ src/
 │   ├── payments/             SEP-10/24/31 anchor clients, tip & withdrawal
 │   │                        orchestration, payment_events reconciliation
 │   └── sponsorship/          deal CRUD, deliverable detection, escrow
-│                             attestation
+│                             attestation, ops dispute/resolve, the
+│                             dispute-window auto-release sweep
 ├── indexer/                  Horizon payment stream + Soroban event poller
 ├── queue/                    BullMQ queue + worker for async on-chain writes
-│                             (Creator Registry submission, delivery attestation)
+│                             (registry submission, attestation, release, refund)
 ├── realtime/                  WebSocket gateway, Redis pub/sub channel naming
 ├── openapi/                   OpenAPI document generation from Zod schemas
 ├── routes/                    route aggregation, health checks, /docs, /openapi.json
@@ -150,6 +170,13 @@ src/
 
 Interactive docs (Swagger UI) are served at `/api/docs`; the raw spec is at `/api/openapi.json`. The spec is generated directly from the Zod schemas that validate each request (`src/openapi/`), so it can't drift from what the API actually accepts.
 
+### Health (`/api/health`)
+
+| Method | Path     | Auth | Description                                            |
+| ------ | -------- | ---- | ------------------------------------------------------ |
+| GET    | `/`      | —    | Liveness: the HTTP server is up                        |
+| GET    | `/ready` | —    | Readiness: Postgres and Redis reachable (`503` if not) |
+
 ### Auth (`/api/auth`)
 
 | Method | Path               | Auth | Description                                                                    |
@@ -173,16 +200,18 @@ Session tokens are never placed in a URL. The OAuth callback redirects with a sh
 
 ### Payments (`/api/payments`)
 
-| Method | Path           | Auth | Description                                                      |
-| ------ | -------------- | ---- | ---------------------------------------------------------------- |
-| POST   | `/tips`        | —    | Fan-initiated SEP-24 deposit (tip); rate-limited, amount-bounded |
-| GET    | `/:id`         | —    | Payment status by id                                             |
-| POST   | `/withdrawals` | ✓    | Creator-initiated SEP-24 withdrawal                              |
-| GET    | `/`            | ✓    | Payment history for the authenticated creator (paginated)        |
+| Method | Path           | Auth | Description                                                                      |
+| ------ | -------------- | ---- | -------------------------------------------------------------------------------- |
+| POST   | `/tips`        | —    | Fan-initiated SEP-24 deposit (tip); rate-limited (10/min per IP), amount-bounded |
+| GET    | `/:id`         | —    | Payment status by id                                                             |
+| POST   | `/withdrawals` | ✓    | Creator-initiated SEP-24 withdrawal                                              |
+| GET    | `/`            | ✓    | Payment history for the authenticated creator (paginated)                        |
+
+`anchorDomain` is optional and must be `DEFAULT_ANCHOR_DOMAIN` or one of `ANCHOR_DOMAINS`; any other value is rejected with `400`.
 
 `POST /tips` and `POST /withdrawals` accept an `Idempotency-Key` header — a retried request with the same key returns the original result instead of opening a second anchor session.
 
-### Sponsorship (`/api/sponsorship`) — all authenticated
+### Sponsorship (`/api/sponsorship`) — creator session required
 
 | Method | Path                             | Description                                                                                 |
 | ------ | -------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -194,11 +223,20 @@ Session tokens are never placed in a URL. The OAuth callback redirects with a sh
 
 `SponsorshipDeal.attestationStatus` mirrors `registryStatus` above — the delivery attestation write runs in the worker, not the request path.
 
+### Sponsorship ops (`/api/sponsorship/ops`) — `Authorization: Bearer $OPS_API_KEY`
+
+| Method | Path                     | Description                                                                        |
+| ------ | ------------------------ | ---------------------------------------------------------------------------------- |
+| POST   | `/deals/:dealId/dispute` | File a dispute on a deal in its dispute window (blocks the automatic release)      |
+| POST   | `/deals/:dealId/resolve` | Resolve a disputed deal: `RELEASE` to the creator or `REFUND` to the brand (`202`) |
+
+Brands have no accounts yet, so an operator files disputes on their behalf with a shared key. The endpoints are disabled when `OPS_API_KEY` isn't set, and it's required in production. Undisputed deals are released automatically by the worker's dispute-window sweep once `disputeWindowEndsAt` passes.
+
 List endpoints accept `?take=&skip=` (default 20, max 100).
 
 ### Realtime
 
-`ws://<host>/ws?channelId=<channelId>` — subscribes to payment-settlement events for a channel, fed by the indexer via Redis pub/sub.
+`ws://<host>/ws?channelId=<channelId>` — subscribes to a channel's events, fed by the indexer and the worker via Redis pub/sub: `payment_settled`, `registry_confirmed`, `delivery_attested`, `escrow_released`, `escrow_refunded`. The socket is not authenticated yet: anyone who knows a channel id can listen.
 
 ## Payout flow — sequence
 
@@ -221,14 +259,14 @@ sequenceDiagram
 
     Indexer->>Horizon: stream payments
     Horizon-->>Indexer: payment (memo match)
-    Indexer->>API: mark payment_event ONCHAIN_SETTLED
+    Indexer->>Indexer: match memo, check asset + amount, mark payment_event ONCHAIN_SETTLED (Postgres)
     Indexer->>WS: publish via Redis pub/sub
     WS-->>Fan: (dashboard/overlay) tip settled
 ```
 
 ## Data model
 
-Prisma schema (`prisma/schema.prisma`) — `User` → `Channel` (verified YouTube channel, optional linked `stellarAddress`, plus `registryStatus` tracking the async Creator Registry write) → `Split` (revenue-share config), `PaymentEvent` (every anchor leg, reconciled by unique `memo`) → `Tip`, `SponsorshipDeal` (escrow lifecycle state machine, plus `attestationStatus` tracking the async delivery attestation write), `AuditLog`, and `IndexerCursor` (so the worker resumes cleanly after a restart). `registryStatus`/`attestationStatus` share a `ChainWriteStatus` enum (`PENDING`/`CONFIRMED`/`FAILED`) — deliberately distinct from each record's own business-status field, since a queued on-chain write and the thing it represents are different states.
+Prisma schema (`prisma/schema.prisma`) — `User` → `Channel` (verified YouTube channel, optional linked `stellarAddress`, plus `registryStatus` tracking the async Creator Registry write) → `Split` (revenue-share config), `PaymentEvent` (every anchor leg, reconciled by unique `memo`) → `Tip`, `SponsorshipDeal` (escrow lifecycle state machine, plus `attestationStatus`/`releaseStatus` tracking the async on-chain writes), `UnmatchedPayment` (payments to a creator wallet that couldn't be reconciled, kept for manual review), `AuditLog`, and `IndexerCursor` (so the worker resumes cleanly after a restart). `registryStatus`/`attestationStatus` share a `ChainWriteStatus` enum (`PENDING`/`CONFIRMED`/`FAILED`) — deliberately distinct from each record's own business-status field, since a queued on-chain write and the thing it represents are different states.
 
 ## Security
 
@@ -236,7 +274,8 @@ Prisma schema (`prisma/schema.prisma`) — `User` → `Channel` (verified YouTub
 - **No tokens in URLs** — the OAuth callback redirects with a single-use, 60-second exchange code, never the session tokens themselves.
 - **Refresh token rotation** — refresh tokens are single-use and hashed at rest; a replayed token fails.
 - **Ownership-bound payouts** — a wallet can only be linked to a YouTube channel the authenticated identity actually owns.
-- **Payment reconciliation by memo _and_ amount** — an on-chain payment is matched to its `PaymentEvent` by memo, but a received amount below what was expected is flagged `AMOUNT_MISMATCH` for manual review rather than settled; a memo match alone is not sufficient.
+- **Payment reconciliation by memo, asset _and_ amount** — an on-chain payment is matched to its `PaymentEvent` by memo, but a received amount below what was expected is flagged `AMOUNT_MISMATCH` for manual review rather than settled; a memo match alone is not sufficient. With `ASSET_ISSUER` set, a same-named asset from another issuer is ignored.
+- **Anchor allowlist** — clients can only pick anchors this deployment is configured for (`DEFAULT_ANCHOR_DOMAIN`, `ANCHOR_DOMAINS`), so the public tipping endpoint can't be used to make the server call arbitrary hosts.
 - **Dispute window, not auto-release** — deliverable detection attests on-chain but never releases escrow directly; a dispute window always follows attestation.
 - **Distributed rate limiting** — backed by Redis, so the limit holds across instances, not per-process; tipping endpoints carry a tighter limit than the general API.
 - **Idempotent payment initiation** — an `Idempotency-Key` header on tip/withdrawal requests prevents a retried request from opening a second anchor session.
@@ -248,7 +287,7 @@ Prisma schema (`prisma/schema.prisma`) — `User` → `Channel` (verified YouTub
 
 ### Prerequisites
 
-- Node.js ≥ 20
+- Node.js 24 LTS (exact version in `.nvmrc`; `nvm use`)
 - Docker (for local Postgres/Redis)
 - A Google Cloud OAuth client with the YouTube Data API enabled
 - A funded Stellar testnet keypair for `STELLAR_VERIFIER_SECRET` (only needed to exercise registry/escrow writes; default `SIGNING_KEY_PROVIDER=env` reads it directly — no AWS account needed for local dev)
@@ -256,13 +295,15 @@ Prisma schema (`prisma/schema.prisma`) — `User` → `Channel` (verified YouTub
 ### Setup
 
 ```bash
-npm install
-cp .env.example .env      # fill in Google/Stellar values
+npm ci                     # also generates the Prisma client
+cp .env.example .env       # fill in the [required] values; see the comments in the file
 docker compose up -d       # Postgres + Redis
 npm run prisma:migrate     # applies prisma/migrations
-npm run dev                 # API on :4000
-npm run dev:worker          # chain indexer + on-chain write queue worker, in a separate terminal
+npm run dev                # API on :4000
+npm run dev:worker         # chain indexer + on-chain write queue worker, in a separate terminal
 ```
+
+Full contributor setup, including the test database, is in [CONTRIBUTING.md](CONTRIBUTING.md#setup-from-a-fresh-clone).
 
 ### Verify it's alive
 
@@ -274,25 +315,36 @@ curl http://localhost:4000/api/health/ready  # checks DB + Redis
 ### Quality gates
 
 ```bash
-npm run test:db:setup   # one-time: creates + migrates the `creatorpesa_test` database
-npm run lint             # eslint --max-warnings=0
+npm run lint              # eslint --max-warnings=0
 npm run typecheck         # tsc --noEmit
-npm run test                # jest — unit tests + integration tests against creatorpesa_test
-npm run build                # tsc + path-alias rewrite
+npm run format:check      # prettier
+npm run build             # tsc + path-alias rewrite -> dist/server.js, dist/worker.js
+npm test                  # unit tests, no database needed
+npm run test:db:setup     # one-time: creates + migrates creatorpesa_test
+npm run test:integration  # integration tests against creatorpesa_test + Redis
 ```
 
-All four run in CI (`.github/workflows/ci.yml`) against real Postgres/Redis service containers on every push and PR — the CI Postgres container is provisioned with `creatorpesa_test` directly, so it doesn't need the `test:db:setup` step.
+CI (`.github/workflows/ci.yml`) runs all of them on every push and PR, plus a migration check (apply, reset, re-apply, and `prisma migrate diff` for schema drift), a boot test of the built API and worker, and a Docker image build. Postgres and Redis run as service containers on the same pinned images as `docker-compose.yml`.
 
 ### Test strategy
 
-- **Unit tests** (`src/**/*.test.ts`) — pure logic with no external dependencies: JWT signing, error taxonomy, pagination/idempotency utilities.
-- **Integration tests** (`test/integration/**/*.test.ts`) — service-layer business logic against a real Postgres database (`creatorpesa_test`) and real Redis, with only genuinely external systems mocked: the Stellar anchor HTTP client, the YouTube Data API client, and the BullMQ enqueue calls. This boundary is deliberate — our own DB queries, transactions, and state transitions are exercised for real; systems we don't own are not.
-- Each integration test file truncates and reseeds the relevant tables in `beforeEach` (`test/helpers/reset-db.ts`) rather than sharing state across tests.
+- **Unit tests** (`src/**/*.test.ts` next to the code, plus `test/unit/`) — no Postgres, Redis or network: JWT and auth middleware, error handling, request validation, the signing-key provider (with a fake KMS client), pagination.
+- **Integration tests** (`test/integration/`) — service logic and HTTP routes against a real Postgres database (`creatorpesa_test`) and Redis: payments, sessions and the OAuth/exchange-code flow, channel linking, sponsorship and disputes, reconciliation, idempotency, rate limiting. Only systems we don't own are mocked: anchors, Google/YouTube, Horizon/Soroban and BullMQ enqueues.
+- **Isolation** — tests never load `.env`, every config value is replaced with a test value, and a network guard fails any test that opens a connection outside loopback and the test database/Redis. A developer's real credentials can't leak into a test run. See [CONTRIBUTING.md](CONTRIBUTING.md#tests-and-external-services).
+- Each integration test file truncates and reseeds the tables it uses in `beforeEach` (`test/helpers/reset-db.ts`), and the suite refuses to run against a database whose name doesn't end in `_test`.
 
 ## Deployment
 
-`Dockerfile` builds a production image (multi-stage: install → `prisma generate` + `tsc` build → slim runtime). `docker-compose.yml` is for local dependencies only — the API and worker processes are meant to run as separate deployables (see `npm start` / `npm run start:worker`), matching the API/worker split in `src/server.ts` and `src/worker.ts`.
+`Dockerfile` builds a production image on Node 24 (multi-stage: install → `prisma generate` + `tsc` build → slim runtime, running as the non-root `node` user). The image starts the API by default (`node dist/server.js`); run the worker from the same image with the command `node dist/worker.js`. `docker-compose.yml` is for local dependencies only — the API and worker processes are meant to run as separate deployables (see `npm start` / `npm run start:worker`), matching the API/worker split in `src/server.ts` and `src/worker.ts`. Apply migrations before starting either (`npx prisma migrate deploy`).
+
+## Contributing
+
+Contributions are welcome. Please read:
+
+- [CONTRIBUTING.md](CONTRIBUTING.md): setup, required checks, conventions, and how Drips Wave issues are assigned
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md): Contributor Covenant 2.1
+- [SECURITY.md](SECURITY.md): report vulnerabilities privately, never in a public issue
 
 ## License
 
-MIT
+[MIT](LICENSE)
