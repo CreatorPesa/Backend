@@ -1,4 +1,4 @@
-FROM node:20-alpine AS base
+FROM node:24.23.0-alpine AS base
 WORKDIR /app
 # Alpine ships libssl.so.3 but no `openssl` CLI on PATH — without it,
 # Prisma's own OpenSSL-version probe (both at `prisma generate` time and

@@ -5,8 +5,9 @@
   "private": true,
   "license": "MIT",
   "engines": {
-    "node": ">=20"
+    "node": ">=24.11.0 <25"
   },
+  "packageManager": "npm@11.21.3",
   "type": "commonjs",
   "main": "dist/server.js",
   "scripts": {
@@ -86,5 +87,13 @@
       "eslint --fix",
       "prettier --write"
     ]
+  },
+  "allowScripts": {
+    "prisma": true,
+    "@prisma/client": true,
+    "@prisma/engines": true,
+    "esbuild": true,
+    "@scarf/scarf": false,
+    "msgpackr-extract": false
   }
 }
