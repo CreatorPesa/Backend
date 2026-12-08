@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/CreatorPesa/Backend/security/advisories/new
+    about: Please report security issues privately, never in a public issue. See SECURITY.md.
+  - name: Frontend (dashboard, tipping pages, overlay)
+    url: https://github.com/CreatorPesa/Frontend/issues
+    about: Problems with the web app belong in the Frontend repository.
+  - name: Contracts (Soroban registry, escrow, splitter)
+    url: https://github.com/CreatorPesa/Contracts/issues
+    about: Problems with the smart contracts belong in the Contracts repository.

@@ -1,0 +1,72 @@
+name: Contributor-ready task (maintainers)
+description: A scoped task ready for an outside contributor, e.g. a Drips Wave issue. Maintainers use this form.
+labels: ['help wanted']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A contributor should be able to finish this task from the issue alone, without asking what "done" means. Link files with paths and say what's out of scope.
+
+        Contributors: comment or apply via Drips and **wait to be assigned** before starting. See [CONTRIBUTING.md](https://github.com/CreatorPesa/Backend/blob/main/CONTRIBUTING.md#drips-wave).
+
+  - type: dropdown
+    id: type
+    attributes:
+      label: Type
+      options:
+        - Bug fix
+        - Tests
+        - Documentation
+        - Feature
+        - Refactor / tooling
+    validations:
+      required: true
+
+  - type: dropdown
+    id: complexity
+    attributes:
+      label: Complexity
+      description: 'Drips Wave points: trivial = 100, medium = 150, high = 200.'
+      options:
+        - Trivial (typo, copy, very small fix; under ~2 hours)
+        - Medium (standard feature or involved fix)
+        - High (architecture, refactor, new integration)
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Why this matters and what's wrong or missing today.
+    validations:
+      required: true
+
+  - type: textarea
+    id: pointers
+    attributes:
+      label: Where to look
+      description: Files, functions and existing patterns to follow.
+      placeholder: |
+        - `src/modules/payments/anchor.client.ts`: `postJson()`
+        - Test pattern: `test/integration/payments.service.test.ts`
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: A checklist a reviewer can verify. Include the tests expected.
+      placeholder: |
+        - [ ] ...
+        - [ ] A test that fails without the change
+        - [ ] `npm run lint`, `typecheck`, `test` and `test:integration` pass
+    validations:
+      required: true
+
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: Related things this task should not change.

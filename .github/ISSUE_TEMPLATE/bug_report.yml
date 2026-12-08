@@ -1,0 +1,76 @@
+name: Bug report
+description: Something in the API or worker behaves differently from what it should.
+title: 'bug: '
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **If this is a security problem, stop here and use [private reporting](https://github.com/CreatorPesa/Backend/security/advisories/new) instead** (see SECURITY.md).
+
+        Never paste real secrets, tokens, `.env` contents or personal data. Redact them.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What did you do, and what did you see?
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The smallest sequence that shows the problem, e.g. a `curl` command or a failing test.
+      placeholder: |
+        1. docker compose up -d && npm run dev
+        2. curl -X POST localhost:4000/api/payments/tips -H 'content-type: application/json' -d '{...}'
+        3. ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Auth / Google OAuth / sessions
+        - Channels / YouTube verification / wallet linking
+        - Payments / anchors (SEP-10/24/31)
+        - Chain indexer (Horizon / Soroban events)
+        - On-chain write queue / worker
+        - Sponsorship / escrow / disputes
+        - Realtime WebSocket gateway
+        - API docs (OpenAPI)
+        - Build / CI / Docker / tooling
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error output
+      description: Relevant log lines or stack trace (redacted). Rendered as code.
+      render: shell
+
+  - type: input
+    id: version
+    attributes:
+      label: Commit or branch
+      description: Output of `git rev-parse --short HEAD`, or the deployment you saw it on.
+      placeholder: e.g. 70da1e8
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Node version (`node -v`), OS, and whether you ran via `npm run dev`, `npm start` or Docker. Stellar network (testnet/mainnet) if relevant.
