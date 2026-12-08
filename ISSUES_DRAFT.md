@@ -110,7 +110,7 @@ On SIGTERM, `src/server.ts` calls `server.close()` and waits for its callback to
 **Type:** bug · **Complexity:** High
 
 **Context**
-`pollOnce()` asks Soroban RPC for at most 100 events from `startLedger`, then sets `lastLedger = latest.sequence` no matter how many came back. Any events after the first 100 in that range are skipped for good. `lastLedger` is also only held in memory: after a worker restart the poller starts from `latest - 100` ledgers (about 8 minutes), so events during longer downtime are never seen. The Horizon stream already persists its cursor in `IndexerCursor`; the escrow poller doesn't.
+`pollOnce()` asks Soroban RPC for at most 100 events from `startLedger`, then sets `lastLedger = latest.sequence` no matter how many came back. Any events after the first 100 in that range are skipped for good. `lastLedger` is also only held in memory: after a worker restart the poller starts from `latest - 100` ledgers (roughly 8–10 minutes of history), so events during longer downtime are never seen. The Horizon stream already persists its cursor in `IndexerCursor`; the escrow poller doesn't.
 
 **Where to look**
 
@@ -365,7 +365,7 @@ The WebSocket carries five event types (`payment_settled`, `registry_confirmed`,
 **Type:** dependencies · **Complexity:** High
 
 **Context**
-`@stellar/stellar-sdk` 12 pulls in `toml` 2.x (prototype pollution, uncontrolled recursion; high), and this repo also depends on `toml` 3 directly to parse anchor `stellar.toml` files, which come from the network and are untrusted input. SDK 12 is also several majors behind; `@stellar/stellar-base` 12 is deprecated.
+`@stellar/stellar-sdk` 12 pulls in `toml` 3.0.0 (prototype pollution, uncontrolled recursion; high in `npm audit`), and this repo also depends on `toml` 3.0.0 directly to parse anchor `stellar.toml` files, which come from the network and are untrusted input. SDK 12 is also several majors behind; `@stellar/stellar-base` 12 is deprecated.
 
 **Where to look**
 
