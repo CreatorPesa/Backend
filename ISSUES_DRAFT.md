@@ -6,7 +6,7 @@ Delete this file once the issues are filed.
 
 | #   | Title                                                                               | Type     | Complexity |
 | --- | ----------------------------------------------------------------------------------- | -------- | ---------- |
-| 1   | Require authentication to subscribe to a channel's WebSocket events                 | Security | High       |
+| 1   | ~~Require authentication to subscribe to a channel's WebSocket events~~ (fixed)     | Security | High       |
 | 2   | Graceful shutdown hangs and exits 1 while WebSocket clients are connected           | Bug      | Medium     |
 | 3   | `STELLAR_NETWORK=local` is accepted but can't work                                  | Bug      | Medium     |
 | 4   | Soroban escrow poller drops events past 100 per poll and loses its place on restart | Bug      | High       |
@@ -30,28 +30,9 @@ Suggested `good first issue`: 10, 14, 18.
 
 ---
 
-## 1. Require authentication to subscribe to a channel's WebSocket events
+## 1. ~~Require authentication to subscribe to a channel's WebSocket events~~
 
-**Type:** security / feature · **Complexity:** High
-
-**Context**
-`/ws?channelId=<id>` accepts any connection that names a channel id: no token, no ownership check. Anyone who learns a channel id can follow that creator's payments, registry confirmations, delivery attestations and escrow releases/refunds in real time. The Frontend already gates its overlay route with a signed token (`src/lib/auth/overlayToken.ts`, `OVERLAY_SIGNING_SECRET` in CreatorPesa/Frontend), so this backend is the weak link.
-
-**Where to look**
-
-- `src/realtime/ws-server.ts`: the `connection` handler reads `channelId` from the query string and subscribes immediately.
-- `src/lib/jwt.ts` (`verifyAccessToken`), `src/middleware/require-auth.ts`: existing access-token checks.
-- Frontend: `src/lib/auth/overlayToken.ts`, `middleware.ts` (how the overlay token is minted and verified).
-
-**Acceptance criteria**
-
-- [ ] Connecting requires either a creator access token (dashboard) or a signed overlay token (OBS overlay), passed in a way that works for both clients (e.g. `?token=` or the `Sec-WebSocket-Protocol` header). The choice and its trade-offs are written up on the issue before implementation.
-- [ ] An access token only subscribes to channels the user owns; an overlay token only to the channel it was issued for.
-- [ ] Unauthenticated or unauthorised connections are closed with a distinct close code (e.g. 4401/4403) and never subscribed to Redis.
-- [ ] Integration tests cover: no token, invalid/expired token, a token for another user's channel, and a valid token receiving a published event.
-- [ ] README "Realtime" section and the Frontend issue/PR for sending the token are linked.
-
-**Out of scope:** changing which events are published.
+**Fixed by the `fix/ws-channel-auth` PR. Don't file this one.** What remains is on the Frontend side: it connects with `?creatorId=` and no token, while the backend expects `?channelId=` plus `token` (see the README's Realtime section). That belongs in a CreatorPesa/Frontend issue.
 
 ---
 
@@ -306,16 +287,17 @@ The anchor clients have 16–30% coverage. They parse `stellar.toml`, run the SE
 **Type:** tests · **Complexity:** Medium
 
 **Context**
-`src/realtime/ws-server.ts` has 0% coverage. It manages one Redis subscription per channel shared by all sockets, and unsubscribes when the last socket leaves. Bugs there leak subscriptions or deliver one creator's events to another's dashboard. These tests are also the safety net for issue 1.
+`test/integration/ws-gateway.test.ts` covers who may connect (tokens, close codes 4000/4401/4403) and that an authorised socket receives an event. The fan-out itself isn't tested: the gateway keeps one Redis subscription per channel shared by all its sockets, and unsubscribes when the last socket leaves. Bugs there leak subscriptions or deliver one creator's events to another's dashboard.
 
 **Where to look**
 
 - `src/realtime/ws-server.ts`, `src/realtime/pubsub.ts`
+- Extend `test/integration/ws-gateway.test.ts`; its helpers already start the server and connect with a valid token.
 - `ws` client, an `http.Server` on port 0, and `redisPublisher` from `src/lib/redis.ts`.
 
 **Acceptance criteria**
 
-- [ ] Integration tests: connecting without `channelId` closes with 4000; a message published to channel A reaches A's sockets and not B's; two sockets on one channel both receive it; the Redis subscription is removed after the last socket disconnects.
+- [ ] Integration tests: a message published to channel A reaches A's sockets and not B's; two sockets on one channel both receive it; the Redis subscription is removed after the last socket disconnects.
 - [ ] Tests clean up servers and sockets (no open-handle warnings).
 
 ---
