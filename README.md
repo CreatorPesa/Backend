@@ -236,7 +236,14 @@ List endpoints accept `?take=&skip=` (default 20, max 100).
 
 ### Realtime
 
-`ws://<host>/ws?channelId=<channelId>` — subscribes to a channel's events, fed by the indexer and the worker via Redis pub/sub: `payment_settled`, `registry_confirmed`, `delivery_attested`, `escrow_released`, `escrow_refunded`. The socket is not authenticated yet: anyone who knows a channel id can listen.
+`ws://<host>/ws?channelId=<channelId>&token=<token>` — subscribes to a channel's events, fed by the indexer and the worker via Redis pub/sub: `payment_settled`, `registry_confirmed`, `delivery_attested`, `escrow_released`, `escrow_refunded`.
+
+`token` is one of:
+
+- a creator **access token** (the JWT the REST API takes as a bearer token), for a channel that user owns — the dashboard;
+- an **overlay token**, `<expiresAt>.<hex HMAC-SHA256 of "<channelId>.<expiresAt>">` keyed with `OVERLAY_SIGNING_SECRET`, for the channel it was signed for — the OBS overlay. The Frontend signs these (`src/lib/auth/overlayToken.ts`) with the same secret.
+
+Browsers can't set headers on a WebSocket, hence the query parameter; don't log full `/ws` URLs at proxies. Rejected connections are closed before anything is subscribed: `4000` no `channelId`, `4401` missing, invalid or expired token (get a new one), `4403` the token's user doesn't own that channel.
 
 ## Payout flow — sequence
 

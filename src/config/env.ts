@@ -67,6 +67,15 @@ export const envSchema = z.object({
   ASSET_CODE: z.string().default('USDC'),
   ASSET_ISSUER: z.string().optional(),
 
+  // Shared with the Frontend (same variable name there): it signs the OBS
+  // overlay URL with it, and the WebSocket gateway accepts that token for
+  // the one channel it was signed for. Unset, only access tokens are
+  // accepted on /ws.
+  OVERLAY_SIGNING_SECRET: z
+    .string()
+    .min(32, 'OVERLAY_SIGNING_SECRET must be at least 32 characters')
+    .optional(),
+
   // Guards the sponsorship dispute/resolve endpoints (see
   // src/middleware/require-ops-auth.ts). There's no staff/admin role in
   // this system yet — brands aren't User accounts, so disputes can't be
